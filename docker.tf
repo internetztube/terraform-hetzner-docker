@@ -54,7 +54,7 @@ resource "null_resource" "docker_upload" {
     destination = "/root/docker-load.sh"
   }
 
-  # Upload docker-rollback.sh file (run by hand on the server: back to the images of the deploy before).
+  # Upload docker-rollback.sh file (back to an earlier release: by hand, and by docker-load.sh when a deploy does not come up).
   provisioner "file" {
     source      = "${path.module}/scripts/docker-rollback.sh"
     destination = "/root/docker-rollback.sh"
@@ -102,7 +102,7 @@ resource "null_resource" "docker_upload" {
   # Load Docker Containers
   provisioner "remote-exec" {
     inline = [
-      "sh /root/docker-load.sh"
+      "KEEP_RELEASES=${var.keep_releases} START_TIMEOUT=${var.start_timeout} sh /root/docker-load.sh"
     ]
   }
 }

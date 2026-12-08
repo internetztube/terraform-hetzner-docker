@@ -1,0 +1,58 @@
+#!/bin/bash
+# Real test of docker-load.sh / docker-rollback.sh against the local Docker engine.
+# Builds a throwaway image four times (one of them broken), deploys each and checks releases, the automatic and
+# the manual rollback, and that an unchanged container is not restarted. Needs a running Docker engine.
+# Usage: sh tests/deploy.sh   (leaves its logs in a temp folder, prints its path on failure)
+set -eu
+MOD="$(cd "$(dirname "$0")/.." && pwd)"; T="$(mktemp -d)"
+mkdir -p "$T/container-artifacts" "$T/bin" "$T/build"
+cp "$MOD/scripts/docker-load.sh" "$MOD/scripts/docker-rollback.sh" "$T/"
+# the server has python-yq; this machine's yq speaks another dialect — the volume-folder step is not under test
+printf '#!/bin/sh\nexit 0\n' > "$T/bin/yq"; chmod +x "$T/bin/yq"
+export PATH="$T/bin:$PATH" DEPLOY_ROOT="$T" START_TIMEOUT=20 KEEP_RELEASES=2
+
+cat > "$T/docker-compose.yml" <<'YML'
+services:
+  web:
+    image: mtweb:latest
+    restart: always
+  db:
+    image: busybox:1.36
+    command: sleep 100000
+    restart: always
+YML
+
+build() { # $1 = marker, $2 = command
+  printf 'FROM busybox:1.36\nRUN echo %s > /version\nCMD %s\n' "$1" "$2" > "$T/build/Dockerfile"
+  docker build -q -t mtweb:latest "$T/build" > /dev/null
+  docker save -o "$T/container-artifacts/mtweb.tar" mtweb:latest
+}
+ver() { docker compose -f "$T/docker-compose.yml" exec -T web cat /version 2>/dev/null || echo none; }
+dbid() { docker compose -f "$T/docker-compose.yml" ps -q db; }
+check() { if [ "$2" = "$3" ]; then echo "ok   $1: $2"; else echo "FAIL $1: got '$2', want '$3'"; FAILED=1; fi; }
+FAILED=0
+
+build v1 '["sleep","100000"]'; sh "$T/docker-load.sh" > "$T/log1" 2>&1; check "deploy 1 runs" "$(ver)" v1
+db1=$(dbid); sleep 1
+build v2 '["sleep","100000"]'; sh "$T/docker-load.sh" > "$T/log2" 2>&1; check "deploy 2 runs" "$(ver)" v2
+check "db container untouched by deploy 2" "$(dbid)" "$db1"
+r2=$(cat "$T/release-current"); sleep 1
+
+build v3 '["sh","-c","exit 1"]'
+if sh "$T/docker-load.sh" > "$T/log3" 2>&1; then echo "FAIL broken deploy returned 0"; FAILED=1; else echo "ok   broken deploy exits non-zero"; fi
+check "auto rollback runs v2 again" "$(ver)" v2
+check "current release after auto rollback" "$(cat "$T/release-current")" "$r2"
+check "failed release forgotten" "$(wc -l < "$T/releases" | tr -d ' ')" 2
+check "db container untouched by failed deploy" "$(dbid)" "$db1"
+
+sh "$T/docker-rollback.sh" > "$T/log4" 2>&1; check "manual rollback one step" "$(ver)" v1
+sh "$T/docker-rollback.sh" "$r2" > "$T/log5" 2>&1; check "rollback to a named release" "$(ver)" v2
+if sh "$T/docker-rollback.sh" nonsense > "$T/log6" 2>&1; then echo "FAIL unknown release accepted"; FAILED=1; else echo "ok   unknown release refused"; fi
+sleep 1
+build v4 '["sleep","100000"]'; sh "$T/docker-load.sh" > "$T/log7" 2>&1; check "deploy 4 runs" "$(ver)" v4
+check "releases kept (KEEP_RELEASES=2)" "$(wc -l < "$T/releases" | tr -d ' ')" 2
+check "release tags on the engine" "$(docker image ls --format '{{.Tag}}' mtweb | grep -c '^release-')" 2
+
+docker compose -f "$T/docker-compose.yml" down -t 1 > /dev/null 2>&1
+docker image ls --format '{{.Repository}}:{{.Tag}}' mtweb | xargs docker rmi > /dev/null 2>&1 || true
+[ "$FAILED" = "0" ] && echo "ALL OK" || { echo "FAILED — logs in $T"; exit 1; }

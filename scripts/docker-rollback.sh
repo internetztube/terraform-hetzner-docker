@@ -2,28 +2,43 @@
 
 set -eu
 
-# Runtime Environment: remote, by hand (ssh root@server sh /root/docker-rollback.sh)
+# Runtime Environment: remote — by hand (ssh root@server sh /root/docker-rollback.sh [release]), by
+# docker-load.sh when the containers of a deploy do not come up, or by your own deploy steps when one fails.
 
-# Back to the images of the deploy before: every <name>:previous becomes <name>:latest again and the
-# compose project restarts. One step only, and only the images: a database that the failed deploy already
-# migrated stays migrated.
+# Without an argument: back to the release before the one that runs. With one: to that release
+# (the list is /root/releases, oldest first; the one that runs is in /root/release-current).
+# Images only: a database that a deploy already migrated stays migrated.
 
-found=0
-for tar_file in /root/container-artifacts/*.tar; do
-  [ -f "${tar_file}" ] || continue
-  name="$(basename "${tar_file}" .tar)"
-  if docker image inspect "${name}:previous" >/dev/null 2>&1; then
-    echo "Rolling back ${name}"
-    docker tag "${name}:previous" "${name}:latest"
-    found=1
-  else
-    echo "${name}: no previous image"
-  fi
-done
+DEPLOY_ROOT="${DEPLOY_ROOT:-/root}"
+RELEASES_FILE="${DEPLOY_ROOT}/releases"
+CURRENT_FILE="${DEPLOY_ROOT}/release-current"
 
-if [ "${found}" = "0" ]; then
-  echo "Nothing to roll back."
+current="$(cat "${CURRENT_FILE}" 2>/dev/null || true)"
+target="${1:-}"
+
+if [ -z "${target}" ]; then
+  target="$(awk -v c="${current}" '$0 == c { print prev } { prev = $0 }' "${RELEASES_FILE}")"
+fi
+
+if [ -z "${target}" ] || ! grep -qx "${target}" "${RELEASES_FILE}"; then
+  echo "No release to roll back to. Running: ${current:-unknown}. Known releases:"
+  cat "${RELEASES_FILE}"
   exit 1
 fi
 
-systemctl restart docker-compose
+found=0
+for image in $(docker image ls --format '{{.Repository}}:{{.Tag}}' | grep ":release-${target}\$" || true); do
+  echo "${image} → ${image%%:*}:latest"
+  docker tag "${image}" "${image%%:*}:latest"
+  found=1
+done
+
+if [ "${found}" = "0" ]; then
+  echo "No images of release ${target} on this server."
+  exit 1
+fi
+
+cd "${DEPLOY_ROOT}"
+docker compose up -d --remove-orphans
+echo "${target}" > "${CURRENT_FILE}"
+echo "Release ${target} is running."

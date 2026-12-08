@@ -220,16 +220,27 @@ terraform destroy
 The destroy waits until Hetzner reports the snapshot as finished (up to 60 minutes) and stops if it fails, so the
 server is never deleted before its snapshot exists. `jq` and `curl` are needed where Terraform runs.
 
-### Rollback
+### Releases and rollback
 
-The server's own image store works as the registry: before a deploy loads a new `<container>:latest`, the image that
-is running is kept as `<container>:previous`. To go back one deploy:
+The server's own image store works as the registry. Every deploy tags its images `<container>:release-<time>`; the
+newest `keep_releases` (default 5) stay on the server, listed oldest first in `/root/releases`. The one that runs is in
+`/root/release-current`.
+
+A deploy only recreates the containers whose image or configuration changed, so a database container keeps running.
+After the start the deploy waits until every container has been running for ten seconds without a restart (and is
+healthy, if it has a health check) — up to `start_timeout` seconds. If they do not come up, the deploy puts the
+previous release back and fails.
+
+By hand, or from your own deploy steps when one of them fails:
 
 ```bash
-ssh root@<server> sh /root/docker-rollback.sh
+ssh root@<server> sh /root/docker-rollback.sh              # the release before the one that runs
+ssh root@<server> sh /root/docker-rollback.sh 20261208-201737   # a named release
 ```
 
-It restores the images only. A database that the failed deploy already migrated stays migrated.
+A rollback restores the images only. A database that a deploy already migrated stays migrated.
+
+`sh tests/deploy.sh` runs the deploy and rollback scripts against a local Docker engine.
 
 ### Changing the SSH key or base image
 
@@ -254,6 +265,8 @@ server on purpose: `terraform apply -replace='module.<name>.hcloud_server.defaul
 | firewall_ids             | Additional firewall IDs to attach to the server                | list(number)                                        | []      |    no    |
 | create_final_snapshot    | Create final snapshot on destroy; requires HCLOUD_TOKEN in env | bool                                                | true    |    no    |
 | env_variables            | Extra environment variables passed to docker-compose           | list(object({name string, value string}))           | []      |    no    |
+| keep_releases            | Deploys kept on the server as images to roll back to           | number                                              | 5       |    no    |
+| start_timeout            | Seconds the containers get to come up; 0 disables the check    | number                                              | 300     |    no    |
 
 ## Outputs
 
@@ -267,7 +280,8 @@ server on purpose: `terraform apply -replace='module.<name>.hcloud_server.defaul
 ## Limitations & Notes
 
 - Only ext4 formatted volumes are supported
-- Rollback goes back one deploy and covers images only, not data
+- A rollback covers images only, not data
+- The web container is still replaced in place: a few seconds without it on every deploy that changes it
 - The host setup scripts (packages, AWS CLI, Docker) run again once after an upgrade to 1.1.0; a Docker package
   upgrade restarts the containers
 - SSL/TLS termination not included (consider using Traefik or similar)
