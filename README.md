@@ -16,7 +16,7 @@ server creation, optional volume and floating IP attachment, and uploads contain
 
 ## Requirements
 
-- Terraform >= 1.0
+- Terraform >= 1.10
 - Hetzner Cloud provider
 - Docker installed locally (for building images)
 - `docker` and `docker-compose` commands available in your PATH
