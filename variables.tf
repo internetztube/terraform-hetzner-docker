@@ -94,6 +94,45 @@ variable "start_timeout" {
   default     = 300
 }
 
+variable "post_deploy_script" {
+  description = "Shell commands run on the server after the containers came up (migrations, cache warm-up). If one fails, the deploy puts the previous release back and fails"
+  type        = string
+  default     = ""
+}
+
+variable "domains" {
+  description = "Domains the built-in HTTPS proxy serves: domain => the compose service and port that answer it. Empty = no proxy"
+  type = map(object({
+    service = string
+    port    = number
+    https   = optional(bool, true) # false: plain HTTP for this domain (TLS ends somewhere else)
+  }))
+  default = {}
+}
+
 locals {
   container_artifacts_folder_path = "${var.containers_folder}/../container-artifacts"
+
+  proxy_enabled  = length(var.domains) > 0
+  proxy_services = distinct([for domain in values(var.domains) : domain.service])
+
+  # One site per domain. "dynamic a" asks Docker's DNS for the service's containers every two seconds, so during a
+  # deploy the old and the new container are both upstreams; a request that hits one that is not ready (or already
+  # gone) is tried again on the other for up to ten seconds.
+  caddyfile = join("\n", flatten([for name, domain in var.domains : concat(
+    [domain.https ? "${name} {" : "http://${name} {"],
+    [
+      "\treverse_proxy {",
+      "\t\tdynamic a {",
+      "\t\t\tname ${domain.service}",
+      "\t\t\tport ${domain.port}",
+      "\t\t\trefresh 2s",
+      "\t\t}",
+      "\t\tlb_try_duration 10s",
+      "\t\tfail_duration 5s",
+      "\t}",
+      "}",
+      "",
+    ],
+  )]))
 }

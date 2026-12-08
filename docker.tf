@@ -17,10 +17,37 @@ resource "local_sensitive_file" "env_file" {
   # not ".env": the local_file this replaces is destroyed in the same apply, and destroying it deletes its file
   filename        = "${path.module}/.env.docker"
   file_permission = "0600"
-  content = join("\n", [
-    for env in var.env_variables : "${env.name}=${env.value}"
-  ])
+  content = join("\n", concat(
+    [for env in var.env_variables : "${env.name}=${env.value}"],
+    # with domains, compose reads the proxy's file on top of the project's own
+    local.proxy_enabled ? ["COMPOSE_FILE=docker-compose.yml:proxy/docker-compose.yml"] : [],
+  ))
 }
+
+# The proxy (only running with var.domains): its files are always written and uploaded to /root/proxy, the
+# COMPOSE_FILE line above decides whether compose uses them.
+resource "local_file" "proxy_compose" {
+  filename = "${path.module}/.proxy/docker-compose.yml"
+  content  = <<-EOT
+    services:
+      edge-proxy:
+        image: caddy:2
+        restart: always
+        ports:
+          - "80:80"
+          - "443:443"
+          - "443:443/udp"
+        volumes:
+          - ./proxy:/etc/caddy:ro
+          - ./proxy-data:/data
+  EOT
+}
+
+resource "local_file" "proxy_caddyfile" {
+  filename = "${path.module}/.proxy/Caddyfile"
+  content  = local.caddyfile
+}
+
 
 resource "null_resource" "docker_upload" {
   triggers = {
@@ -31,6 +58,8 @@ resource "null_resource" "docker_upload" {
     null_resource.server_ready,
     null_resource.docker_build,
     local_sensitive_file.env_file,
+    local_file.proxy_compose,
+    local_file.proxy_caddyfile,
     hcloud_volume_attachment.default
   ]
 
@@ -79,8 +108,21 @@ resource "null_resource" "docker_upload" {
       "set -eu",
       "chmod 600 /root/.env",
       "rm -rf /root/container-artifacts",
-      "mkdir -p /root/container-artifacts"
+      "mkdir -p /root/container-artifacts /root/proxy"
     ]
+  }
+
+  # The project's own steps after the start (migrations, cache warm-up): docker-load.sh runs them and puts the
+  # previous release back if one fails.
+  provisioner "file" {
+    content     = "#!/bin/sh\nset -e\n${var.post_deploy_script}\n"
+    destination = "/root/post-deploy.sh"
+  }
+
+  # Upload the proxy's files.
+  provisioner "file" {
+    source      = "${path.module}/.proxy/"
+    destination = "/root/proxy"
   }
 
   # Upload all container-artifacts.
@@ -102,7 +144,7 @@ resource "null_resource" "docker_upload" {
   # Load Docker Containers
   provisioner "remote-exec" {
     inline = [
-      "KEEP_RELEASES=${var.keep_releases} START_TIMEOUT=${var.start_timeout} sh /root/docker-load.sh"
+      "KEEP_RELEASES=${var.keep_releases} START_TIMEOUT=${var.start_timeout} ROLLING_SERVICES='${join(" ", local.proxy_services)}' sh /root/docker-load.sh"
     ]
   }
 }

@@ -53,6 +53,17 @@ build v4 '["sleep","100000"]'; sh "$T/docker-load.sh" > "$T/log7" 2>&1; check "d
 check "releases kept (KEEP_RELEASES=2)" "$(wc -l < "$T/releases" | tr -d ' ')" 2
 check "release tags on the engine" "$(docker image ls --format '{{.Tag}}' mtweb | grep -c '^release-')" 2
 
+sleep 1
+printf '#!/bin/sh\nset -e\necho migrating\nfalse\n' > "$T/post-deploy.sh"
+build v5 '["sleep","100000"]'
+if sh "$T/docker-load.sh" > "$T/log8" 2>&1; then echo "FAIL deploy with a failing post-deploy script returned 0"; FAILED=1; else echo "ok   failing post-deploy script fails the deploy"; fi
+check "rolled back to v4 after the post-deploy script failed" "$(ver)" v4
+printf '#!/bin/sh\nset -e\necho ok > "%s/post-deploy-ran"\n' "$T" > "$T/post-deploy.sh"
+sleep 1
+build v6 '["sleep","100000"]'; sh "$T/docker-load.sh" > "$T/log9" 2>&1; check "deploy 6 runs" "$(ver)" v6
+check "post-deploy script ran" "$(cat "$T/post-deploy-ran" 2>/dev/null)" ok
+check "no pull attempt for the loaded image" "$(grep -ci 'mtweb.*pull\|pull.*mtweb' "$T/log9" || true)" 0
+
 docker compose -f "$T/docker-compose.yml" down -t 1 > /dev/null 2>&1
 docker image ls --format '{{.Repository}}:{{.Tag}}' mtweb | xargs docker rmi > /dev/null 2>&1 || true
 [ "$FAILED" = "0" ] && echo "ALL OK" || { echo "FAILED — logs in $T"; exit 1; }
