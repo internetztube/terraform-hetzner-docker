@@ -262,8 +262,10 @@ That is the whole configuration. The module adds the proxy to the compose projec
 gets a certificate per domain from Let's Encrypt. The services need no `ports:` of their own — remove a `"80:…"`
 mapping, the proxy holds port 80.
 
-- **Behind Cloudflare** (proxied DNS): set the zone to "Full (strict)" — "Flexible" ends in a redirect loop. If the
-  first certificate does not arrive, set the record to "DNS only" until it has.
+- **Behind Cloudflare** (proxied DNS): with the zone on "Flexible" the redirect to HTTPS loops. Add
+  `redirect_http = false` to the domain: it answers on HTTP and HTTPS, the certificate arrives in the background,
+  and the zone can move to "Full (strict)" at any time without a gap (Cloudflare's "Always Use HTTPS" does the
+  redirect for visitors).
 
 - **Plain HTTP** for a domain (TLS ends somewhere else): `{ service = "web", port = 8080, https = false }`.
 - **No gap on deploy**: a service behind the proxy is replaced by starting the new container beside the old one; the

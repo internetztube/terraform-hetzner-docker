@@ -106,6 +106,9 @@ variable "domains" {
     service = string
     port    = number
     https   = optional(bool, true) # false: plain HTTP for this domain (TLS ends somewhere else)
+    # false: plain HTTP is answered too instead of redirected to HTTPS — for a domain behind a CDN that still
+    # connects by HTTP (Cloudflare "Flexible"): a redirect would loop there
+    redirect_http = optional(bool, true)
   }))
   default = {}
 }
@@ -120,7 +123,7 @@ locals {
   # deploy the old and the new container are both upstreams; a request that hits one that is not ready (or already
   # gone) is tried again on the other for up to ten seconds.
   caddyfile = join("\n", flatten([for name, domain in var.domains : concat(
-    [domain.https ? "${name} {" : "http://${name} {"],
+    [!domain.https ? "http://${name} {" : domain.redirect_http ? "${name} {" : "http://${name}, https://${name} {"],
     [
       "\treverse_proxy {",
       "\t\tdynamic a {",
