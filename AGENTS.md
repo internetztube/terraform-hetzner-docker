@@ -12,7 +12,10 @@ machine that runs it, uploads them by SSH and starts them. It is a one-stop shop
   has to change.
 - **A CDN is optional.** `trusted_proxies`, `firewall_trusted_proxies_only` and `redirect_http` exist for a server
   behind one (Cloudflare); nothing may depend on it.
-- Only one person uses the module: no compatibility shims, no deprecation paths. Change it and say what breaks.
+- **Breaking changes are allowed.** No compatibility shims and no deprecation paths: change it, and say in the
+  pull request what breaks for a project that already uses the module.
+- **No backup feature.** A database is just another container; the backup is Hetzner's server backup
+  (`backups = true`).
 
 ## Where things are
 
