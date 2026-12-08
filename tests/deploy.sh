@@ -20,6 +20,13 @@ services:
     image: busybox:1.36
     command: sleep 100000
     restart: always
+  # a one-off whose image has a health check it never passes (a migration container built from a web image)
+  once:
+    image: busybox:1.36
+    command: "true"
+    healthcheck:
+      test: ["CMD", "false"]
+      interval: 1s
 YML
 
 build() { # $1 = marker, $2 = command
