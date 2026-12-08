@@ -73,27 +73,25 @@ done
 
 # Start. "up" recreates only the containers whose image or configuration changed — a database that did not
 # change keeps running (a restart of the whole project took every container down on every deploy).
-# Came up means: for ten seconds in a row every container is running (or a one-off that ended with 0), none
-# restarted, none is unhealthy or still "starting". Compose's own --wait is no use here: it reports a container
+# Came up means: for ten seconds in a row every container is running (or ended with 0), none is unhealthy,
+# still "starting" or between two attempts of a crash loop. Compose's own --wait is no use here: it reports a container
 # in a crash loop with "restart: always" as started.
 containers_settled() { # container ids
   [ "${START_TIMEOUT}" != "0" ] || return 0
   [ "$#" -gt 0 ] || return 0
   end=$(( $(date +%s) + START_TIMEOUT ))
   stable=0
-  last_restarts=""
   while :; do
     state="$(docker inspect -f '{{.Name}} {{.State.Status}} {{.RestartCount}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{.State.ExitCode}} {{.HostConfig.RestartPolicy.Name}}' "$@" 2>&1 || true)"
-    # (a one-off that ended with 0 is done, whatever its image's health check last said: a migration container
-    # built from a web image carries that image's health check and never passes it)
-    waiting="$(echo "${state}" | awk 'NF && !($2 == "exited" && $5 == 0 && $6 == "no") && ($4 == "unhealthy" || $4 == "starting" || $2 != "running")')"
-    restarts="$(echo "${state}" | awk '{ s += $3 } END { print s + 0 }')"
-    if [ -z "${waiting}" ] && [ "${restarts}" = "${last_restarts}" ]; then
+    # A container that ended with 0 is fine, whatever its image's health check last said and whether or not it
+    # is started again: a one-off (migration), or a worker that does its batch, exits and is restarted by
+    # "restart: always". A crash loop ends with a non-zero code and waits in "restarting" between its attempts.
+    waiting="$(echo "${state}" | awk 'NF && !(($2 == "exited" || $2 == "restarting") && $5 == 0) && ($4 == "unhealthy" || $4 == "starting" || $2 != "running")')"
+    if [ -z "${waiting}" ]; then
       stable=$((stable + 1))
     else
       stable=0
     fi
-    last_restarts="${restarts}"
     [ "${stable}" -lt 5 ] || return 0
     if [ "$(date +%s)" -ge "${end}" ]; then
       echo "${state}"
