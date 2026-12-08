@@ -87,6 +87,20 @@ resource "null_resource" "docker_upload" {
     destination = "/root/docker-rollback.sh"
   }
 
+  # Upload the watchdog for unhealthy containers (script, service, timer).
+  provisioner "file" {
+    source      = "${path.module}/scripts/docker-restart-unhealthy.sh"
+    destination = "/root/docker-restart-unhealthy.sh"
+  }
+  provisioner "file" {
+    source      = "${path.module}/docker-restart-unhealthy.service"
+    destination = "/etc/systemd/system/docker-restart-unhealthy.service"
+  }
+  provisioner "file" {
+    source      = "${path.module}/docker-restart-unhealthy.timer"
+    destination = "/etc/systemd/system/docker-restart-unhealthy.timer"
+  }
+
   # Upload .env file. From memory, not from a file resource: its content would be in the state.
   provisioner "file" {
     content     = local.env_file
@@ -134,8 +148,10 @@ resource "null_resource" "docker_upload" {
     inline = [
       "set -eu",
       "chmod 644 /etc/systemd/system/docker-compose.service",
+      "chmod 644 /etc/systemd/system/docker-restart-unhealthy.service /etc/systemd/system/docker-restart-unhealthy.timer",
       "systemctl daemon-reload",
-      "systemctl enable docker-compose"
+      "systemctl enable docker-compose",
+      "systemctl ${var.restart_unhealthy ? "enable" : "disable"} --now docker-restart-unhealthy.timer"
     ]
   }
 

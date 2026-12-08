@@ -96,6 +96,12 @@ variable "start_timeout" {
   default     = 300
 }
 
+variable "restart_unhealthy" {
+  description = "Restart a container whose health check says unhealthy (checked every minute). Docker itself only restarts containers that crashed"
+  type        = bool
+  default     = true
+}
+
 variable "post_deploy_script" {
   description = "Shell commands run on the server after the containers came up (migrations, cache warm-up). If one fails, the deploy puts the previous release back and fails"
   type        = string
