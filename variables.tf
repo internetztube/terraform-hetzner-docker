@@ -110,32 +110,17 @@ variable "domains" {
   default = {}
 }
 
-variable "tls_certificate" {
-  description = "Optional certificate (PEM) for all domains, e.g. a Cloudflare origin certificate. Without it the proxy gets certificates from Let's Encrypt"
-  type        = string
-  default     = null
-}
-
-variable "tls_private_key" {
-  description = "Private key (PEM) of tls_certificate"
-  type        = string
-  default     = null
-  sensitive   = true
-}
-
 locals {
   container_artifacts_folder_path = "${var.containers_folder}/../container-artifacts"
 
   proxy_enabled  = length(var.domains) > 0
   proxy_services = distinct([for domain in values(var.domains) : domain.service])
-  proxy_tls      = var.tls_certificate != null && nonsensitive(var.tls_private_key != null)
 
   # One site per domain. "dynamic a" asks Docker's DNS for the service's containers every two seconds, so during a
   # deploy the old and the new container are both upstreams; a request that hits one that is not ready (or already
   # gone) is tried again on the other for up to ten seconds.
   caddyfile = join("\n", flatten([for name, domain in var.domains : concat(
     [domain.https ? "${name} {" : "http://${name} {"],
-    local.proxy_tls && domain.https ? ["\ttls /etc/caddy/cert.pem /etc/caddy/key.pem"] : [],
     [
       "\treverse_proxy {",
       "\t\tdynamic a {",

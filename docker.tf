@@ -48,17 +48,6 @@ resource "local_file" "proxy_caddyfile" {
   content  = local.caddyfile
 }
 
-resource "local_sensitive_file" "proxy_certificate" {
-  filename        = "${path.module}/.proxy/cert.pem"
-  file_permission = "0600"
-  content         = var.tls_certificate != null ? var.tls_certificate : ""
-}
-
-resource "local_sensitive_file" "proxy_private_key" {
-  filename        = "${path.module}/.proxy/key.pem"
-  file_permission = "0600"
-  content         = var.tls_private_key != null ? var.tls_private_key : ""
-}
 
 resource "null_resource" "docker_upload" {
   triggers = {
@@ -71,8 +60,6 @@ resource "null_resource" "docker_upload" {
     local_sensitive_file.env_file,
     local_file.proxy_compose,
     local_file.proxy_caddyfile,
-    local_sensitive_file.proxy_certificate,
-    local_sensitive_file.proxy_private_key,
     hcloud_volume_attachment.default
   ]
 
@@ -157,7 +144,6 @@ resource "null_resource" "docker_upload" {
   # Load Docker Containers
   provisioner "remote-exec" {
     inline = [
-      "chmod 600 /root/proxy/key.pem",
       "KEEP_RELEASES=${var.keep_releases} START_TIMEOUT=${var.start_timeout} ROLLING_SERVICES='${join(" ", local.proxy_services)}' sh /root/docker-load.sh"
     ]
   }

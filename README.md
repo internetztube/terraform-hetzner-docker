@@ -262,13 +262,8 @@ That is the whole configuration. The module adds the proxy to the compose projec
 gets a certificate per domain from Let's Encrypt. The services need no `ports:` of their own — remove a `"80:…"`
 mapping, the proxy holds port 80.
 
-- **Behind Cloudflare** (proxied DNS): pass an origin certificate and set the zone to "Full (strict)". Without one
-  the Let's Encrypt challenge has to pass through Cloudflare, and "Flexible" ends in a redirect loop.
-
-  ```hcl
-  tls_certificate = cloudflare_origin_ca_certificate.app.certificate
-  tls_private_key = tls_private_key.app.private_key_pem
-  ```
+- **Behind Cloudflare** (proxied DNS): set the zone to "Full (strict)" — "Flexible" ends in a redirect loop. If the
+  first certificate does not arrive, set the record to "DNS only" until it has.
 
 - **Plain HTTP** for a domain (TLS ends somewhere else): `{ service = "web", port = 8080, https = false }`.
 - **No gap on deploy**: a service behind the proxy is replaced by starting the new container beside the old one; the
@@ -327,8 +322,6 @@ server on purpose: `terraform apply -replace='module.<name>.hcloud_server.defaul
 | start_timeout            | Seconds the containers get to come up; 0 disables the check    | number                                              | 300     |    no    |
 | post_deploy_script       | Shell commands run on the server after the start               | string                                              | ""      |    no    |
 | domains                  | Domain => service and port for the built-in HTTPS proxy        | map(object({service string, port number, https bool})) | {}   |    no    |
-| tls_certificate          | Certificate (PEM) for all domains instead of Let's Encrypt     | string                                              | null    |    no    |
-| tls_private_key          | Private key (PEM) of tls_certificate                           | string                                              | null    |    no    |
 
 ## Outputs
 
