@@ -369,7 +369,7 @@ server on purpose: `terraform apply -replace='module.<name>.hcloud_server.defaul
 - Only ext4 formatted volumes are supported
 - A rollback covers images and configuration, not data
 - Without `domains` a changed container is replaced in place: a few seconds without it
-- The host setup scripts (packages, AWS CLI, Docker) run again once after an upgrade to 1.1.0; a Docker package
+- The host setup scripts (packages, Docker) run again once after an upgrade to 1.1.0; a Docker package
   upgrade restarts the containers
 - HTTPS and routing by domain are built in (`domains`); off by default
 - Volume backups must be managed separately (use Hetzner server backups instead)
