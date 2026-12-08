@@ -4,7 +4,8 @@
 # every compose container whose health check says "unhealthy" is restarted. Not while a deploy runs.
 set -eu
 DEPLOY_ROOT="${DEPLOY_ROOT:-/root}"
-[ ! -f "${DEPLOY_ROOT}/deploy-running" ] || exit 0
+# (a marker older than 30 minutes is left over from a deploy that was cut off, not a running one)
+[ -z "$(find "${DEPLOY_ROOT}/deploy-running" -mmin -30 2>/dev/null)" ] || exit 0
 for id in $(docker ps -q --filter health=unhealthy --filter label=com.docker.compose.project); do
   echo "restarting unhealthy container $(docker inspect -f '{{.Name}}' "${id}")"
   docker restart "${id}" > /dev/null
