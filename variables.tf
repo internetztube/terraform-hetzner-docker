@@ -40,6 +40,7 @@ variable "ssh_private_key" {
   description = "Private key used for remote provisioning"
   type        = string
   sensitive   = true
+  ephemeral   = true # never written to the state or a plan file
 }
 
 variable "keep_disk" {
@@ -80,6 +81,7 @@ variable "env_variables" {
   description = "Extra environment variables passed to docker-compose"
   type        = list(object({ name = string, value = string }))
   default     = []
+  ephemeral   = true # secrets: never written to the state or a plan file, uploaded straight to the server
 }
 
 variable "keep_releases" {
@@ -113,6 +115,17 @@ variable "domains" {
   default = {}
 }
 
+variable "firewall_trusted_proxies_only" {
+  description = "Open the proxy's ports (80/443) only to trusted_proxies instead of to everyone: nobody reaches the server past the CDN. Certificates are then validated through the CDN"
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.firewall_trusted_proxies_only || length(var.trusted_proxies) > 0
+    error_message = "firewall_trusted_proxies_only needs trusted_proxies: with an empty list nobody could reach the server."
+  }
+}
+
 variable "trusted_proxies" {
   description = "Address ranges (CIDR) of a CDN or load balancer in front of the server. Only from these the built-in proxy believes X-Forwarded-For / X-Forwarded-Proto, so the services see the visitor's address and scheme. Empty: the server is reached directly"
   type        = list(string)
@@ -122,7 +135,14 @@ variable "trusted_proxies" {
 locals {
   container_artifacts_folder_path = "${var.containers_folder}/../container-artifacts"
 
-  proxy_enabled  = length(var.domains) > 0
+  proxy_enabled = length(var.domains) > 0
+  proxy_sources = var.firewall_trusted_proxies_only ? var.trusted_proxies : ["0.0.0.0/0", "::/0"]
+  # compose's .env on the server. Built from ephemeral values, so it exists only while Terraform runs
+  env_file = join("\n", concat(
+    [for env in var.env_variables : "${env.name}=${env.value}"],
+    # with domains, compose reads the proxy's file on top of the project's own
+    local.proxy_enabled ? ["COMPOSE_FILE=docker-compose.yml:proxy/docker-compose.yml"] : [],
+  ))
   proxy_services = distinct([for domain in values(var.domains) : domain.service])
 
   # One site per domain. "dynamic a" asks Docker's DNS for the service's containers every two seconds, so during a

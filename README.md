@@ -280,6 +280,9 @@ mapping, the proxy holds port 80.
   `X-Forwarded-For` / `X-Forwarded-Proto`, so the services see the visitor's address and scheme and not the CDN's.
   For Cloudflare: `trusted_proxies = concat(data.cloudflare_ip_ranges.cf.ipv4_cidrs, data.cloudflare_ip_ranges.cf.ipv6_cidrs)`.
   Leave it empty when visitors reach the server directly.
+- **Nobody past the CDN**: `firewall_trusted_proxies_only = true` opens 80/443 only to `trusted_proxies`. A request
+  to the server's address that does not come from the CDN gets no answer. Certificates are then validated through
+  the CDN. A firewall of your own that opens port 80 (`firewall_ids`) has to be narrowed as well.
 - The proxy's service is called `edge-proxy`; its certificates live in `/root/proxy-data`.
 
 ### Steps after the start
@@ -305,6 +308,14 @@ build keeps its layers between runs — on GitHub Actions in GitHub's own cache,
 
 Anywhere else, point `BUILD_CACHE_DIR` at a folder that survives between runs. A `docker-build.sh` of your own passes
 the flags on: `docker build ${DOCKER_BUILD_ARGS:-} -t "${CONTAINER_TAG}" .` Without such a builder nothing changes.
+
+### Secrets
+
+`env_variables` and `ssh_private_key` are ephemeral: Terraform never writes them to the state or to a plan file, the
+`.env` goes from memory straight to the server (needs Terraform 1.10 or newer). What Terraform creates itself — an
+access key from another resource that you pass in — is in the state by that resource, not by this module. A state
+written by an older version of the module still holds the old `.env`: rotate what was in it, or delete the old state
+versions.
 
 ### Changing the SSH key or base image
 
@@ -332,6 +343,7 @@ server on purpose: `terraform apply -replace='module.<name>.hcloud_server.defaul
 | keep_releases            | Deploys kept on the server as images to roll back to           | number                                              | 5       |    no    |
 | start_timeout            | Seconds the containers get to come up; 0 disables the check    | number                                              | 300     |    no    |
 | post_deploy_script       | Shell commands run on the server after the start               | string                                              | ""      |    no    |
+| firewall_trusted_proxies_only | Open 80/443 only to trusted_proxies                       | bool                                                | false   |    no    |
 | trusted_proxies          | CIDR ranges of a CDN / load balancer whose forwarded headers count | list(string)                                    | []      |    no    |
 | domains                  | Domain => service and port for the built-in HTTPS proxy        | map(object({service string, port number, https bool})) | {}   |    no    |
 
