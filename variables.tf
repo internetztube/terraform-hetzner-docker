@@ -94,6 +94,61 @@ variable "start_timeout" {
   default     = 300
 }
 
+variable "post_deploy_script" {
+  description = "Shell commands run on the server after the containers came up (migrations, cache warm-up). If one fails, the deploy puts the previous release back and fails"
+  type        = string
+  default     = ""
+}
+
+variable "domains" {
+  description = "Domains the built-in HTTPS proxy serves: domain => \"service:port\" of the compose service that answers it. Empty = no proxy"
+  type        = map(string)
+  default     = {}
+
+  validation {
+    condition     = alltrue([for upstream in values(var.domains) : can(regex("^[a-zA-Z0-9_.-]+:[0-9]+$", upstream))])
+    error_message = "Every domain needs a target of the form \"service:port\", for example \"web:8080\"."
+  }
+}
+
+variable "tls_certificate" {
+  description = "Optional certificate (PEM) for all domains, e.g. a Cloudflare origin certificate. Without it the proxy gets certificates from Let's Encrypt"
+  type        = string
+  default     = null
+}
+
+variable "tls_private_key" {
+  description = "Private key (PEM) of tls_certificate"
+  type        = string
+  default     = null
+  sensitive   = true
+}
+
 locals {
   container_artifacts_folder_path = "${var.containers_folder}/../container-artifacts"
+
+  proxy_enabled  = length(var.domains) > 0
+  proxy_services = distinct([for upstream in values(var.domains) : split(":", upstream)[0]])
+  proxy_tls      = var.tls_certificate != null && nonsensitive(var.tls_private_key != null)
+
+  # One site per domain. "dynamic a" asks Docker's DNS for the service's containers every two seconds, so during a
+  # deploy the old and the new container are both upstreams; a request that hits one that is not ready (or already
+  # gone) is tried again on the other for up to ten seconds.
+  caddyfile = join("\n", flatten([for domain, upstream in var.domains : concat(
+    ["${domain} {"],
+    local.proxy_tls ? ["\ttls /etc/caddy/cert.pem /etc/caddy/key.pem"] : [],
+    [
+      "\treverse_proxy {",
+      "\t\tdynamic a {",
+      "\t\t\tname ${split(":", upstream)[0]}",
+      "\t\t\tport ${split(":", upstream)[1]}",
+      "\t\t\trefresh 2s",
+      "\t\t}",
+      "\t\tlb_try_duration 10s",
+      "\t\tfail_duration 5s",
+      "\t}",
+      "}",
+      "",
+    ],
+  )]))
 }

@@ -240,7 +240,52 @@ ssh root@<server> sh /root/docker-rollback.sh 20261208-201737   # a named releas
 
 A rollback restores the images only. A database that a deploy already migrated stays migrated.
 
-`sh tests/deploy.sh` runs the deploy and rollback scripts against a local Docker engine.
+`sh tests/deploy.sh` and `sh tests/rolling.sh` run the deploy, rollback and rolling start against a local Docker
+engine.
+
+### Domains and HTTPS
+
+One map turns on a built-in proxy (Caddy) that answers on ports 80 and 443 and sends each domain to a service of
+your compose file:
+
+```hcl
+module "app" {
+  # …
+  domains = {
+    "example.com"      = "web:8080"
+    "shop.example.com" = "shop:3000"
+  }
+}
+```
+
+That is the whole configuration. The module adds the proxy to the compose project, opens the ports in its firewall and
+gets a certificate per domain from Let's Encrypt. The services need no `ports:` of their own — remove a `"80:…"`
+mapping, the proxy holds port 80.
+
+- **Behind Cloudflare** (proxied DNS): pass an origin certificate and set the zone to "Full (strict)". Without one
+  the Let's Encrypt challenge has to pass through Cloudflare, and "Flexible" ends in a redirect loop.
+
+  ```hcl
+  tls_certificate = cloudflare_origin_ca_certificate.app.certificate
+  tls_private_key = tls_private_key.app.private_key_pem
+  ```
+
+- **Plain HTTP** for a domain (TLS ends somewhere else): write it as `"http://example.com" = "web:8080"`.
+- **No gap on deploy**: a service behind the proxy is replaced by starting the new container beside the old one; the
+  old one goes when the new one has settled. This needs a service that can run twice for a moment — no
+  `container_name`, no host port — and applies when only its image changed.
+- The proxy's service is called `edge-proxy`; its certificates live in `/root/proxy-data`.
+
+### Steps after the start
+
+```hcl
+post_deploy_script = <<-EOT
+  docker compose exec -T web php artisan migrate --force
+EOT
+```
+
+Runs on the server in `/root` after the containers came up. If a command fails, the deploy puts the previous release
+back and fails — the same way back as for a container that does not start.
 
 ### Changing the SSH key or base image
 
@@ -267,6 +312,10 @@ server on purpose: `terraform apply -replace='module.<name>.hcloud_server.defaul
 | env_variables            | Extra environment variables passed to docker-compose           | list(object({name string, value string}))           | []      |    no    |
 | keep_releases            | Deploys kept on the server as images to roll back to           | number                                              | 5       |    no    |
 | start_timeout            | Seconds the containers get to come up; 0 disables the check    | number                                              | 300     |    no    |
+| post_deploy_script       | Shell commands run on the server after the start               | string                                              | ""      |    no    |
+| domains                  | Domain => "service:port" for the built-in HTTPS proxy          | map(string)                                         | {}      |    no    |
+| tls_certificate          | Certificate (PEM) for all domains instead of Let's Encrypt     | string                                              | null    |    no    |
+| tls_private_key          | Private key (PEM) of tls_certificate                           | string                                              | null    |    no    |
 
 ## Outputs
 
@@ -281,8 +330,8 @@ server on purpose: `terraform apply -replace='module.<name>.hcloud_server.defaul
 
 - Only ext4 formatted volumes are supported
 - A rollback covers images only, not data
-- The web container is still replaced in place: a few seconds without it on every deploy that changes it
+- Without `domains` a changed container is replaced in place: a few seconds without it
 - The host setup scripts (packages, AWS CLI, Docker) run again once after an upgrade to 1.1.0; a Docker package
   upgrade restarts the containers
-- SSL/TLS termination not included (consider using Traefik or similar)
+- HTTPS and routing by domain are built in (`domains`); off by default
 - Volume backups must be managed separately (use Hetzner server backups instead)

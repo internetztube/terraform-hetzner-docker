@@ -6,6 +6,7 @@ set -eu
 
 # KEEP_RELEASES=   how many deploys stay on the server to roll back to (default 5)
 # START_TIMEOUT=   seconds the containers get to come up before the deploy rolls back (default 300, 0 = don't wait)
+# ROLLING_SERVICES= compose services behind the proxy, replaced without a gap (set by the module from var.domains)
 # DEPLOY_ROOT=     only for testing the script somewhere else than /root
 
 DEPLOY_ROOT="${DEPLOY_ROOT:-/root}"
@@ -61,23 +62,31 @@ yq -r "
   chmod -R 775 "$host"
 done
 
-# Pull latest container images.
-docker compose pull --ignore-pull-failures
+# Pull the images that come from a registry — not the ones that were just loaded from the archives: compose
+# reports those as pull errors (projects worked around it with "pull_policy: never" on every service).
+pull=""
+for service in $(docker compose config --services); do
+  image="$(docker compose config --format json | jq -r --arg s "${service}" '.services[$s].image // empty')"
+  case " ${names} " in
+    *" ${image%%:*} "*) ;;
+    *) pull="${pull} ${service}" ;;
+  esac
+done
+[ -z "${pull}" ] || docker compose pull --ignore-pull-failures ${pull}
 
 # Start. "up" recreates only the containers whose image or configuration changed — a database that did not
 # change keeps running (a restart of the whole project took every container down on every deploy).
-started=0
-docker compose up -d --remove-orphans && started=1
-
 # Came up means: for ten seconds in a row every container is running (or a one-off that ended with 0), none
 # restarted, none is unhealthy or still "starting". Compose's own --wait is no use here: it reports a container
 # in a crash loop with "restart: always" as started.
-containers_settled() {
+containers_settled() { # container ids
+  [ "${START_TIMEOUT}" != "0" ] || return 0
+  [ "$#" -gt 0 ] || return 0
   end=$(( $(date +%s) + START_TIMEOUT ))
   stable=0
   last_restarts=""
   while :; do
-    state="$(docker compose ps -aq | xargs -r docker inspect -f '{{.Name}} {{.State.Status}} {{.RestartCount}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{.State.ExitCode}} {{.HostConfig.RestartPolicy.Name}}')"
+    state="$(docker inspect -f '{{.Name}} {{.State.Status}} {{.RestartCount}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{.State.ExitCode}} {{.HostConfig.RestartPolicy.Name}}' "$@" 2>&1 || true)"
     waiting="$(echo "${state}" | awk 'NF && ($4 == "unhealthy" || $4 == "starting" || ($2 != "running" && !($2 == "exited" && $5 == 0 && $6 == "no")))')"
     restarts="$(echo "${state}" | awk '{ s += $3 } END { print s + 0 }')"
     if [ -z "${waiting}" ] && [ "${restarts}" = "${last_restarts}" ]; then
@@ -95,12 +104,73 @@ containers_settled() {
   done
 }
 
-if [ "${started}" = "1" ] && [ "${START_TIMEOUT}" != "0" ]; then
-  containers_settled || started=0
+started=1
+
+# Services behind the proxy (ROLLING_SERVICES) are replaced without a gap: the new container starts beside the
+# old one, and the old one goes only when the new one has settled — the proxy sends requests to whichever
+# answers. Only for a changed image with exactly one container running; everything else (first start, changed
+# configuration, a service with a fixed container name or host port) takes the normal path below.
+for service in ${ROLLING_SERVICES:-}; do
+  old="$(docker compose ps -q "${service}" 2>/dev/null || true)"
+  [ "$(echo "${old}" | grep -c .)" = "1" ] || continue
+  image="$(docker compose config --format json | jq -r --arg s "${service}" '.services[$s].image // empty')"
+  [ -n "${image}" ] || continue
+  # a dependency that is not running (a one-off migration, a service that is new) has to come first: normal path
+  ready=1
+  for dependency in $(docker compose config --format json | jq -r --arg s "${service}" '.services[$s].depends_on // {} | keys[]'); do
+    [ -n "$(docker compose ps -q "${dependency}" 2>/dev/null || true)" ] || ready=0
+  done
+  [ "${ready}" = "1" ] || continue
+  want="$(docker image inspect -f '{{.Id}}' "${image}" 2>/dev/null || true)"
+  have="$(docker inspect -f '{{.Image}}' "${old}")"
+  if [ -z "${want}" ] || [ "${want}" = "${have}" ]; then
+    continue
+  fi
+  echo "Rolling ${service}: starting the new container beside ${old}"
+  if ! docker compose up -d --no-deps --no-recreate --scale "${service}=2" "${service}"; then
+    echo "${service} cannot run twice (fixed name or host port?) — replacing it in place"
+    continue
+  fi
+  new="$(docker compose ps -q "${service}" | grep -v "${old}" || true)"
+  if [ -n "${new}" ] && containers_settled ${new}; then
+    docker stop "${old}" > /dev/null
+    docker rm "${old}" > /dev/null
+    echo "Rolling ${service}: done"
+  else
+    echo "Rolling ${service}: the new container did not come up, the old one keeps running"
+    [ -z "${new}" ] || docker rm -f ${new} > /dev/null
+    started=0
+    break
+  fi
+done
+
+if [ "${started}" = "1" ]; then
+  docker compose up -d --remove-orphans || started=0
+fi
+
+if [ "${started}" = "1" ]; then
+  containers_settled $(docker compose ps -aq) || started=0
+fi
+
+# The proxy reads its Caddyfile once: tell it about changed domains (a reload keeps connections open)
+if [ "${started}" = "1" ] && [ -n "$(docker compose ps -q edge-proxy 2>/dev/null || true)" ]; then
+  if ! docker compose exec -T edge-proxy caddy reload --config /etc/caddy/Caddyfile; then
+    echo "The proxy refused its new configuration and keeps the old one."
+    exit 1
+  fi
+fi
+
+# The project's own steps (var.post_deploy_script): a failing migration takes the same way back as a container
+# that does not start.
+if [ "${started}" = "1" ] && [ -f "${DEPLOY_ROOT}/post-deploy.sh" ]; then
+  if ! sh "${DEPLOY_ROOT}/post-deploy.sh"; then
+    echo "The post-deploy script failed."
+    started=0
+  fi
 fi
 
 if [ "${started}" = "0" ]; then
-  echo "The containers did not come up:"
+  echo "The deploy did not come up:"
   docker compose ps -a || true
   # forget the failed release, go back to the one that ran before
   grep -vx "${RELEASE}" "${RELEASES_FILE}" > "${RELEASES_FILE}.tmp" || true
