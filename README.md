@@ -240,8 +240,8 @@ ssh root@<server> sh /root/docker-rollback.sh 20261208-201737   # a named releas
 
 A rollback restores the images only. A database that a deploy already migrated stays migrated.
 
-`sh tests/deploy.sh` and `sh tests/rolling.sh` run the deploy, rollback and rolling start against a local Docker
-engine.
+`sh tests/deploy.sh`, `sh tests/rolling.sh` and `sh tests/build-cache.sh` run the deploy, rollback, rolling start
+and build scripts against a local Docker engine.
 
 ### Domains and HTTPS
 
@@ -286,6 +286,19 @@ EOT
 
 Runs on the server in `/root` after the containers came up. If a command fails, the deploy puts the previous release
 back and fails — the same way back as for a container that does not start.
+
+### Build cache
+
+A CI runner is new on every run and builds every layer again. With a buildx builder of the docker-container driver the
+build keeps its layers between runs — on GitHub Actions in GitHub's own cache, no registry and no token of your own:
+
+```yaml
+- uses: docker/setup-buildx-action@v3
+- uses: crazy-max/ghaction-github-runtime@v3   # exposes the cache to the build
+```
+
+Anywhere else, point `BUILD_CACHE_DIR` at a folder that survives between runs. A `docker-build.sh` of your own passes
+the flags on: `docker build ${DOCKER_BUILD_ARGS:-} -t "${CONTAINER_TAG}" .` Without such a builder nothing changes.
 
 ### Changing the SSH key or base image
 
