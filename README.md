@@ -317,6 +317,13 @@ access key from another resource that you pass in — is in the state by that re
 written by an older version of the module still holds the old `.env`: rotate what was in it, or delete the old state
 versions.
 
+### SSH host key
+
+The server's SSH host key is read once, right after the server exists, and kept in the state. Every later
+connection verifies it: a machine that answers on the server's address with another key is refused ("key mismatch").
+A replaced server is read again. The first contact itself is trusted — the address comes from Hetzner's API.
+Needs `ssh-keyscan` where Terraform runs.
+
 ### Changing the SSH key or base image
 
 Both would make Hetzner build a new server, so the module ignores changes to them on an existing one. To replace a
@@ -344,6 +351,7 @@ server on purpose: `terraform apply -replace='module.<name>.hcloud_server.defaul
 | start_timeout            | Seconds the containers get to come up; 0 disables the check    | number                                              | 300     |    no    |
 | post_deploy_script       | Shell commands run on the server after the start               | string                                              | ""      |    no    |
 | firewall_trusted_proxies_only | Open 80/443 only to trusted_proxies                       | bool                                                | false   |    no    |
+| proxy_image              | Image of the built-in proxy, a fixed version                   | string                                              | caddy:2.11.9 | no  |
 | trusted_proxies          | CIDR ranges of a CDN / load balancer whose forwarded headers count | list(string)                                    | []      |    no    |
 | domains                  | Domain => service and port for the built-in HTTPS proxy        | map(object({service string, port number, https bool})) | {}   |    no    |
 
@@ -361,7 +369,24 @@ server on purpose: `terraform apply -replace='module.<name>.hcloud_server.defaul
 - Only ext4 formatted volumes are supported
 - A rollback covers images and configuration, not data
 - Without `domains` a changed container is replaced in place: a few seconds without it
-- The host setup scripts (packages, AWS CLI, Docker) run again once after an upgrade to 1.1.0; a Docker package
-  upgrade restarts the containers
 - HTTPS and routing by domain are built in (`domains`); off by default
 - Volume backups must be managed separately (use Hetzner server backups instead)
+
+## Upgrading from 1.x to 2.0
+
+2.0 changes how a deploy behaves. Read this before moving an existing server to it.
+
+- **Terraform >= 1.10** and two more providers (`hashicorp/external`, `hashicorp/local`); `ssh-keyscan` where
+  Terraform runs. With a committed `.terraform.lock.hcl`, run `terraform providers lock` once.
+- **`env_variables` and `ssh_private_key` are ephemeral.** They can no longer be used anywhere that ends in the
+  state. Passing them in works as before.
+- **A deploy waits until the containers have settled** and rolls back otherwise. Two things that were silently
+  accepted before now fail a deploy: a running container that is unhealthy (a worker built from a web image inherits
+  that image's health check — add `healthcheck: { disable: true }`), and a container in a failing restart loop.
+- **No `docker compose pull` on deploy.** A registry image is fetched when missing and then stays; change its tag
+  to update it. `pull_policy: never` on locally built images is no longer needed.
+- **Only changed containers are recreated.** A deploy used to restart everything.
+- **The first apply on an existing server** runs the setup scripts again (a Docker package upgrade restarts the
+  containers), reads the SSH host key, and records what runs as the release `initial`.
+- **The AWS CLI is no longer installed** on new servers.
+- Everything else is opt-in: `domains`, `trusted_proxies`, `firewall_trusted_proxies_only`, `post_deploy_script`.

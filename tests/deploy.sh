@@ -91,10 +91,14 @@ services:
     restart: always
 YML
 sleep 1
-build v7 '["false"]'
+# the broken container prints a secret from .env before it dies: the deploy log must not show it
+echo "API_TOKEN=s3cr3t-marker-4711" > "$T/.env"
+build v7 '["sh","-c","echo connecting with s3cr3t-marker-4711; exit 1"]'
 if sh "$T/docker-load.sh" > "$T/log10" 2>&1; then echo "FAIL broken deploy with a new compose file returned 0"; FAILED=1; else echo "ok   broken deploy with a new compose file fails"; fi
 check "compose file restored by the rollback" "$(cmp -s "$T/docker-compose.yml" "$T/compose.before" && echo same || echo differs)" same
 check "runs v6 again" "$(ver)" v6
+check "the container's last lines are in the deploy log" "$(grep -c 'connecting with' "$T/log10" | sed 's/[1-9][0-9]*/yes/')" yes
+check "with the secret masked" "$(grep -c 's3cr3t-marker-4711' "$T/log10")" 0
 check "without the new configuration" "$(docker compose -f "$T/docker-compose.yml" exec -T web sh -c 'echo ${MARK:-none}')" none
 check "configurations kept (KEEP_RELEASES=2)" "$(ls "$T/release-config" | wc -l | tr -d ' ')" 2
 

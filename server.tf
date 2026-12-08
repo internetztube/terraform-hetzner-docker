@@ -66,40 +66,7 @@ resource "null_resource" "host_dependency_basic" {
       user        = "root"
       private_key = var.ssh_private_key
       host        = hcloud_server.default.ipv4_address
-      timeout     = "5m"
-    }
-  }
-}
-
-resource "null_resource" "host_dependency_aws_cli" {
-  triggers = {
-    last_update = "2026-12-08"
-  }
-
-  depends_on = [
-    null_resource.host_dependency_basic
-  ]
-
-  provisioner "remote-exec" {
-    inline = [
-      <<EOF
-        set -eu
-        # x86_64 (cx, cpx, ccx) or aarch64 (cax); --update makes a second run an upgrade instead of an error
-        arch=$(uname -m)
-        cd /tmp
-        rm -rf aws awscliv2.zip
-        curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-$arch.zip" -o awscliv2.zip
-        unzip -q awscliv2.zip
-        ./aws/install --update
-        rm -rf aws awscliv2.zip
-      EOF
-    ]
-
-    connection {
-      type        = "ssh"
-      user        = "root"
-      private_key = var.ssh_private_key
-      host        = hcloud_server.default.ipv4_address
+      host_key    = terraform_data.ssh_host_key.output
       timeout     = "5m"
     }
   }
@@ -111,7 +78,7 @@ resource "null_resource" "host_dependency_docker" {
   }
 
   depends_on = [
-    null_resource.host_dependency_aws_cli
+    null_resource.host_dependency_basic
   ]
 
   provisioner "remote-exec" {
@@ -146,6 +113,7 @@ resource "null_resource" "host_dependency_docker" {
       user        = "root"
       private_key = var.ssh_private_key
       host        = hcloud_server.default.ipv4_address
+      host_key    = terraform_data.ssh_host_key.output
       timeout     = "5m"
     }
   }
@@ -158,7 +126,25 @@ resource "null_resource" "server_ready" {
 
   depends_on = [
     null_resource.host_dependency_basic,
-    null_resource.host_dependency_aws_cli,
     null_resource.host_dependency_docker
   ]
+}
+
+# The server's SSH host key. Read once, right after the server exists (first contact is trusted — the address comes
+# straight from Hetzner's API), kept in the state, and from then on every connection verifies it: a server that
+# answers with another key is refused. A replaced server gets a new reading.
+data "external" "ssh_host_key" {
+  program = ["sh", "${path.module}/scripts/ssh-host-key.sh"]
+  query = {
+    host = hcloud_server.default.ipv4_address
+  }
+}
+
+resource "terraform_data" "ssh_host_key" {
+  triggers_replace = hcloud_server.default.id
+  input            = data.external.ssh_host_key.result.key
+
+  lifecycle {
+    ignore_changes = [input]
+  }
 }

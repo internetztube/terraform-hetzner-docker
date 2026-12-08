@@ -40,6 +40,7 @@ if [ "${found}" = "0" ]; then
 fi
 
 cd "${DEPLOY_ROOT}"
+export COMPOSE_PROGRESS=plain COMPOSE_ANSI=never
 config="${DEPLOY_ROOT}/release-config/${target}"
 if [ -f "${config}/docker-compose.yml" ]; then
   echo "Configuration of release ${target} restored"

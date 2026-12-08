@@ -115,6 +115,12 @@ variable "domains" {
   default = {}
 }
 
+variable "proxy_image" {
+  description = "Image of the built-in proxy. A fixed version: a floating tag would give every server whatever was newest on its first deploy"
+  type        = string
+  default     = "caddy:2.11.9"
+}
+
 variable "firewall_trusted_proxies_only" {
   description = "Open the proxy's ports (80/443) only to trusted_proxies instead of to everyone: nobody reaches the server past the CDN. Certificates are then validated through the CDN"
   type        = bool

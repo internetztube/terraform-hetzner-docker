@@ -21,6 +21,9 @@ CONFIG_DIR="${DEPLOY_ROOT}/release-config"
 
 cd "${DEPLOY_ROOT}"
 
+# one line per event instead of a redrawn progress display (thousands of lines in a CI log)
+export COMPOSE_PROGRESS=plain COMPOSE_ANSI=never
+
 # The server's image store is the registry: every deploy tags its images <name>:release-<time>, the list of
 # releases is ${RELEASES_FILE} (oldest first), the one that runs is in ${CURRENT_FILE}.
 names=""
@@ -47,7 +50,7 @@ previous="$(cat "${CURRENT_FILE}" 2>/dev/null || true)"
 
 for name in ${names}; do
   echo "Loading Docker image: ${name}"
-  docker load -i "${DEPLOY_ROOT}/container-artifacts/${name}.tar"
+  docker load -q -i "${DEPLOY_ROOT}/container-artifacts/${name}.tar"
   docker tag "${name}:latest" "${name}:release-${RELEASE}"
 done
 echo "${RELEASE}" >> "${RELEASES_FILE}"
@@ -76,6 +79,21 @@ done
 # Came up means: for ten seconds in a row every container is running (or ended with 0), none is unhealthy,
 # still "starting" or between two attempts of a crash loop. Compose's own --wait is no use here: it reports a container
 # in a crash loop with "restart: always" as started.
+# Replaces every value of ${DEPLOY_ROOT}/.env (six characters or longer) in its input with ***.
+mask_secrets() {
+  awk '
+    NR == FNR { i = index($0, "="); v = substr($0, i + 1); if (i > 0 && length(v) >= 6) values[v] = 1; next }
+    {
+      for (v in values) {
+        out = ""
+        while ((p = index($0, v)) > 0) { out = out substr($0, 1, p - 1) "***"; $0 = substr($0, p + length(v)) }
+        $0 = out $0
+      }
+      print
+    }
+  ' "$( [ -f "${DEPLOY_ROOT}/.env" ] && echo "${DEPLOY_ROOT}/.env" || echo /dev/null )" -
+}
+
 containers_settled() { # container ids
   [ "${START_TIMEOUT}" != "0" ] || return 0
   [ "$#" -gt 0 ] || return 0
@@ -94,7 +112,21 @@ containers_settled() { # container ids
     fi
     [ "${stable}" -lt 5 ] || return 0
     if [ "$(date +%s)" -ge "${end}" ]; then
-      echo "${state}"
+      # say which container held the deploy up, why, and what it last printed
+      echo "${waiting}" | while read -r name status restarts health code policy; do
+        [ -n "${name}" ] || continue
+        if [ "${health}" = "unhealthy" ] || [ "${health}" = "starting" ]; then
+          reason="its health check says \"${health}\""
+        elif [ "${status}" = "restarting" ]; then
+          reason="it keeps crashing (exit code ${code}, ${restarts} restarts)"
+        else
+          reason="it is \"${status}\" (exit code ${code})"
+        fi
+        echo ""
+        echo "NOT UP after ${START_TIMEOUT}s: ${name#/} — ${reason}. Its last lines:"
+        # (the deploy log may be public: every value from .env is masked before a line is printed)
+        docker logs --tail 20 "${name#/}" 2>&1 | mask_secrets | sed 's/^/    | /' || true
+      done
       return 1
     fi
     sleep 2
@@ -167,8 +199,9 @@ if [ "${started}" = "1" ] && [ -f "${DEPLOY_ROOT}/post-deploy.sh" ]; then
 fi
 
 if [ "${started}" = "0" ]; then
-  echo "The deploy did not come up:"
-  docker compose ps -a || true
+  echo ""
+  echo "The deploy did not come up (the reason is above). All containers:"
+  docker compose ps -a --format 'table {{.Service}}\t{{.State}}\t{{.Status}}' || true
   # forget the failed release, go back to the one that ran before
   grep -vx "${RELEASE}" "${RELEASES_FILE}" > "${RELEASES_FILE}.tmp" || true
   mv "${RELEASES_FILE}.tmp" "${RELEASES_FILE}"
