@@ -13,8 +13,10 @@ resource "null_resource" "docker_build" {
   }
 }
 
-resource "local_file" "env_file" {
-  filename = "${path.module}/.env"
+resource "local_sensitive_file" "env_file" {
+  # not ".env": the local_file this replaces is destroyed in the same apply, and destroying it deletes its file
+  filename        = "${path.module}/.env.docker"
+  file_permission = "0600"
   content = join("\n", [
     for env in var.env_variables : "${env.name}=${env.value}"
   ])
@@ -28,6 +30,7 @@ resource "null_resource" "docker_upload" {
   depends_on = [
     null_resource.server_ready,
     null_resource.docker_build,
+    local_sensitive_file.env_file,
     hcloud_volume_attachment.default
   ]
 
@@ -51,9 +54,15 @@ resource "null_resource" "docker_upload" {
     destination = "/root/docker-load.sh"
   }
 
+  # Upload docker-rollback.sh file (run by hand on the server: back to the images of the deploy before).
+  provisioner "file" {
+    source      = "${path.module}/scripts/docker-rollback.sh"
+    destination = "/root/docker-rollback.sh"
+  }
+
   # Upload .env file.
   provisioner "file" {
-    source      = "${path.module}/.env"
+    source      = local_sensitive_file.env_file.filename
     destination = "/root/.env"
   }
 
@@ -63,9 +72,13 @@ resource "null_resource" "docker_upload" {
     destination = "/etc/systemd/system/docker-compose.service"
   }
 
-  # Ensure container-artifacts folder exists.
+  # An empty container-artifacts folder: the archive of a container that was removed from the project
+  # would otherwise be loaded again on every deploy. The secrets file is readable by root only.
   provisioner "remote-exec" {
     inline = [
+      "set -eu",
+      "chmod 600 /root/.env",
+      "rm -rf /root/container-artifacts",
       "mkdir -p /root/container-artifacts"
     ]
   }
@@ -79,6 +92,7 @@ resource "null_resource" "docker_upload" {
   # System: Reload docker service.
   provisioner "remote-exec" {
     inline = [
+      "set -eu",
       "chmod 644 /etc/systemd/system/docker-compose.service",
       "systemctl daemon-reload",
       "systemctl enable docker-compose"

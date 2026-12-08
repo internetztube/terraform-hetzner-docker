@@ -217,6 +217,25 @@ export HCLOUD_TOKEN=your_hetzner_api_token
 terraform destroy
 ```
 
+The destroy waits until Hetzner reports the snapshot as finished (up to 60 minutes) and stops if it fails, so the
+server is never deleted before its snapshot exists. `jq` and `curl` are needed where Terraform runs.
+
+### Rollback
+
+The server's own image store works as the registry: before a deploy loads a new `<container>:latest`, the image that
+is running is kept as `<container>:previous`. To go back one deploy:
+
+```bash
+ssh root@<server> sh /root/docker-rollback.sh
+```
+
+It restores the images only. A database that the failed deploy already migrated stays migrated.
+
+### Changing the SSH key or base image
+
+Both would make Hetzner build a new server, so the module ignores changes to them on an existing one. To replace a
+server on purpose: `terraform apply -replace='module.<name>.hcloud_server.default'`.
+
 ## Inputs
 
 | Name                     | Description                                                    | Type                                                | Default | Required |
@@ -248,5 +267,8 @@ terraform destroy
 ## Limitations & Notes
 
 - Only ext4 formatted volumes are supported
+- Rollback goes back one deploy and covers images only, not data
+- The host setup scripts (packages, AWS CLI, Docker) run again once after an upgrade to 1.1.0; a Docker package
+  upgrade restarts the containers
 - SSL/TLS termination not included (consider using Traefik or similar)
 - Volume backups must be managed separately (use Hetzner server backups instead)

@@ -31,13 +31,19 @@ resource "hcloud_server" "default" {
     }
     command = "sh ${path.module}/scripts/server-final-snapshot.sh"
   }
+
+  # Both force a new server at Hetzner. The server holds the data: another SSH key or a new base image in a later
+  # module version must not replace it. Change them on purpose (taint / -replace).
+  lifecycle {
+    ignore_changes = [ssh_keys, image]
+  }
 }
 
 # We're using remote scripts in favor of cloud-init.yml, since with every cloud-init.yml change the server gets recreated.
 # With remote scripts, we're more flexible.
 resource "null_resource" "host_dependency_basic" {
   triggers = {
-    last_update = "2025-05-09"
+    last_update = "2026-12-08"
   }
 
   depends_on = [
@@ -47,8 +53,11 @@ resource "null_resource" "host_dependency_basic" {
   provisioner "remote-exec" {
     inline = [
       <<EOF
+        # one script: without set -e only the last command's exit code counted
+        set -eu
+        export DEBIAN_FRONTEND=noninteractive
         apt-get update
-        apt-get install -y ca-certificates unattended-upgrades curl gnupg unzip yq htop
+        apt-get install -y ca-certificates unattended-upgrades curl gnupg unzip yq htop jq
       EOF
     ]
 
@@ -64,7 +73,7 @@ resource "null_resource" "host_dependency_basic" {
 
 resource "null_resource" "host_dependency_aws_cli" {
   triggers = {
-    last_update = "2025-03-15"
+    last_update = "2026-12-08"
   }
 
   depends_on = [
@@ -74,10 +83,15 @@ resource "null_resource" "host_dependency_aws_cli" {
   provisioner "remote-exec" {
     inline = [
       <<EOF
-        curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2.zip"
-        unzip awscliv2.zip
-        ./aws/install
-        rm -f awscliv2.zip
+        set -eu
+        # x86_64 (cx, cpx, ccx) or aarch64 (cax); --update makes a second run an upgrade instead of an error
+        arch=$(uname -m)
+        cd /tmp
+        rm -rf aws awscliv2.zip
+        curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-$arch.zip" -o awscliv2.zip
+        unzip -q awscliv2.zip
+        ./aws/install --update
+        rm -rf aws awscliv2.zip
       EOF
     ]
 
@@ -93,7 +107,7 @@ resource "null_resource" "host_dependency_aws_cli" {
 
 resource "null_resource" "host_dependency_docker" {
   triggers = {
-    last_update = "2025-05-11"
+    last_update = "2026-12-08"
   }
 
   depends_on = [
@@ -103,23 +117,23 @@ resource "null_resource" "host_dependency_docker" {
   provisioner "remote-exec" {
     inline = [
       <<EOF
-        # Clean install
-        apt-get remove -y docker-ce                || true
-        apt-get remove -y docker-ce-cli            || true
-        apt-get remove -y containerd.io            || true
-        apt-get remove -y docker-buildx-plugin     || true
-        apt-get remove -y docker-compose-plugin    || true
+        set -eu
+        export DEBIAN_FRONTEND=noninteractive
+
+        # (no "apt-get remove" first: on a server that is already running it stopped every container.
+        # apt-get install is a no-op or an upgrade there)
 
         # Allow internet access
-        echo "net.ipv4.ip_forward=1" >> /etc/sysctl.d/enable-ip-forward.conf
+        echo "net.ipv4.ip_forward=1" > /etc/sysctl.d/enable-ip-forward.conf
+        sysctl --system > /dev/null
 
         # Add Docker's official GPG key
         install -m 0755 -d /etc/apt/keyrings
-        curl -fsSL https://download.docker.com/linux/ubuntu/gpg | gpg --dearmor -o /etc/apt/keyrings/docker.gpg
-        chmod a+r /etc/apt/keyrings/docker.gpg
+        curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+        chmod a+r /etc/apt/keyrings/docker.asc
 
         # Set up Docker repository
-        echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu $(lsb_release -cs) stable" | tee /etc/apt/sources.list.d/docker.list > /dev/null
+        echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(lsb_release -cs) stable" > /etc/apt/sources.list.d/docker.list
 
         # Install Docker Engine, CLI, Containerd, Docker Compose
         apt-get update
