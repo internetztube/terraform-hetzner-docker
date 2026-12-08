@@ -1,0 +1,93 @@
+# Notes for AI agents
+
+A Terraform module: one Hetzner server that runs a project's `docker-compose.yml`. Terraform builds the images on the
+machine that runs it, uploads them by SSH and starts them. It is a one-stop shop on purpose.
+
+## Decisions that are not up for change
+
+- **No registry, no second tool.** Images travel as `docker save` archives over SSH; the server's image store is the
+  registry. No GHCR, no Kubernetes, no Swarm, no Ansible, no token of any kind on the server.
+- **Everything stays in Terraform.** A deploy is `terraform apply`.
+- **Simple configuration.** A new feature is one optional variable with a safe default. Nothing an existing caller
+  has to change.
+- **A CDN is optional.** `trusted_proxies`, `firewall_trusted_proxies_only` and `redirect_http` exist for a server
+  behind one (Cloudflare); nothing may depend on it.
+- Only one person uses the module: no compatibility shims, no deprecation paths. Change it and say what breaks.
+
+## Where things are
+
+| File | What it does |
+|---|---|
+| `variables.tf` | every input; the proxy's Caddyfile and the `.env` content are built here as locals |
+| `server.tf` | the server and its setup scripts (apt, Docker, AWS CLI) — repeatable, `set -eu` |
+| `docker.tf` | build on the runner (`docker_build`), upload and start on the server (`docker_upload`) |
+| `firewall.tf` | SSH always; 80/443 only with `domains` |
+| `scripts/docker-build.sh` | runs locally: builds every folder in `containers_folder`, saves `<name>.tar` |
+| `scripts/docker-load.sh` | runs on the server: load, release tag, rolling start, settle check, post-deploy, rollback |
+| `scripts/docker-rollback.sh` | runs on the server: back to an earlier release (images + configuration) |
+| `tests/*.sh` | the three scripts against a real Docker engine; CI runs them (`.github/workflows/test.yml`) |
+
+## How a deploy works
+
+1. `docker-build.sh` builds each container (its own `docker-build.sh` if it has one) and saves an archive.
+2. Uploads: compose file, `.env` (from memory — `env_variables` is ephemeral, never in the state), proxy files, archives.
+3. `docker-load.sh` on the server:
+   - tags the images `<name>:release-<UTC time>`; the list is `/root/releases`, the running one `/root/release-current`
+   - services behind the proxy (`domains`) start a second container beside the old one, the old one goes when the
+     new one has settled
+   - `docker compose up -d --remove-orphans` for the rest — only changed containers are recreated, nothing is pulled
+   - waits until every container has settled, runs `post_deploy_script`
+   - on any failure: restores the previous release's images **and** configuration (`/root/release-config/<release>`)
+     and exits non-zero
+4. Data is never rolled back. A migrated database stays migrated.
+
+## "Settled" — read before touching `containers_settled`
+
+Every rule here was paid for with a failed production deploy:
+
+- Compose's own `--wait` is useless: it reports a crash loop under `restart: always` as started.
+- A container that **ended with 0** is fine — a one-off migration, and also a worker that does its batch, exits and is
+  started again by `restart: always`. Restart counts say nothing.
+- A finished one-off's **health status is ignored**: built from a web image, it inherits a check it can never pass.
+- A *running* container that is unhealthy fails the deploy. A worker built from a web image needs
+  `healthcheck: { disable: true }` in the project's compose file.
+- A crash loop is recognised by `restarting` with a non-zero exit code.
+
+## Testing
+
+```sh
+sh tests/deploy.sh        # releases, automatic and manual rollback, configuration rollback, post-deploy step
+sh tests/rolling.sh       # requests through the proxy during a good and a broken deploy: none may fail
+bash tests/build-cache.sh # layer cache on a new builder (add "gha" on GitHub Actions)
+terraform fmt -check && terraform init -backend=false && terraform validate
+```
+
+- The tests need a running Docker engine and take a few minutes. Run the one that covers what you changed.
+- A change to `docker-load.sh` gets a case in `tests/deploy.sh` — put the awkward container into its compose file.
+- **The tests do not cover a real server**: the path through Terraform, the firewall, the setup scripts and
+  Let's Encrypt only run in a project's deploy. Say so when you report; do not write "tested" for those.
+- The projects (indies.at, radiomonitoring.at) pin the module to a commit (`?ref=<sha>`). After a merge here, their
+  pin has to be moved by a pull request there — merging that pull request deploys.
+
+## Shell rules for the scripts
+
+- `set -eu`, POSIX-ish bash; they run through `sh` on the server.
+- `set -e` ignores a failure inside `a && b` / `a || b` lists and there is no `pipefail`: a step that must stop the
+  deploy stands on its own line and is not piped.
+- The server has python-yq and jq. macOS has a different `yq` — `tests/deploy.sh` stubs it.
+- `DEPLOY_ROOT` exists so the tests can run the scripts outside `/root`. Keep every path relative to it.
+
+## Terraform rules
+
+- Terraform >= 1.10 (ephemeral variables). `env_variables` and `ssh_private_key` are ephemeral: they may only be
+  used in provisioner and connection blocks, never in a resource argument or a `triggers` map — that would put
+  secrets back into the state.
+- Deploy resources are `null_resource`s with `timestamp()` triggers: they run on every apply.
+- Never change something that replaces the server (`hcloud_server` arguments that force a new resource) without
+  saying so loudly. `ssh_keys` and `image` are in `ignore_changes` for that reason.
+- Files the module writes locally live in `${path.module}/.proxy/`. No secrets on the runner's disk.
+
+## Reporting
+
+State what ran and where: locally, in CI, or on a real server. Mention every behaviour change for existing servers
+(first apply re-running setup scripts, a firewall rule that narrows access, a container that will be recreated).
