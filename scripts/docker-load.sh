@@ -84,7 +84,9 @@ containers_settled() { # container ids
   last_restarts=""
   while :; do
     state="$(docker inspect -f '{{.Name}} {{.State.Status}} {{.RestartCount}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{.State.ExitCode}} {{.HostConfig.RestartPolicy.Name}}' "$@" 2>&1 || true)"
-    waiting="$(echo "${state}" | awk 'NF && ($4 == "unhealthy" || $4 == "starting" || ($2 != "running" && !($2 == "exited" && $5 == 0 && $6 == "no")))')"
+    # (a one-off that ended with 0 is done, whatever its image's health check last said: a migration container
+    # built from a web image carries that image's health check and never passes it)
+    waiting="$(echo "${state}" | awk 'NF && !($2 == "exited" && $5 == 0 && $6 == "no") && ($4 == "unhealthy" || $4 == "starting" || $2 != "running")')"
     restarts="$(echo "${state}" | awk '{ s += $3 } END { print s + 0 }')"
     if [ -z "${waiting}" ] && [ "${restarts}" = "${last_restarts}" ]; then
       stable=$((stable + 1))
