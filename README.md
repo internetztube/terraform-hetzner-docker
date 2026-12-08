@@ -5,14 +5,17 @@ server creation, optional volume and floating IP attachment, and uploads contain
 
 ## Features
 
-- Volume attachment with automatic mounting
-- Server final snapshot on destroy
-- Floating IP support
-- Environment variables for Docker Compose
+- One `terraform apply` builds the images, uploads them and starts them — no registry, no second tool
+- Built-in HTTPS proxy: several domains on one server, certificates handled (`domains`)
+- A changed service behind the proxy is replaced without a gap
+- Releases on the server: automatic rollback when a deploy does not come up, manual rollback to any kept release
+- Steps after the start (migrations) that roll the deploy back when they fail (`post_deploy_script`)
+- Secrets never reach the Terraform state
+- Layer cache between CI runs
+- Volume, floating IP, backups, final snapshot on destroy
 - Custom `docker build` commands via `docker-build.sh` scripts
-- Local Docker registry via `docker save` and `docker load`
-- Automatic SSH firewall configuration
-- Automatic directory creation for volumes
+
+Working on this module with an AI agent: see [AGENTS.md](AGENTS.md).
 
 ## Requirements
 
@@ -60,22 +63,6 @@ resource "hcloud_volume" "main" {
   format   = "ext4"
 }
 
-resource "hcloud_firewall" "http" {
-  name = "http"
-  rule {
-    direction  = "in"
-    protocol   = "tcp"
-    port       = "80"
-    source_ips = ["0.0.0.0/0", "::/0"]
-  }
-  rule {
-    direction  = "in"
-    protocol   = "tcp"
-    port       = "443"
-    source_ips = ["0.0.0.0/0", "::/0"]
-  }
-}
-
 module "main" {
   source                   = "internetztube/docker/hetzner"
   name                     = "main"
@@ -83,7 +70,6 @@ module "main" {
   location                 = "nbg1"
   floating_ip              = hcloud_floating_ip.main
   volume                   = hcloud_volume.main
-  firewall_ids             = [hcloud_firewall.http.id]
   backups                  = true
   create_final_snapshot    = true
   containers_folder        = abspath("./containers")
@@ -95,6 +81,17 @@ module "main" {
     { name = "APP_DEBUG", value = "false" },
     { name = "DATABASE_URL", value = var.database_url }
   ]
+
+  # HTTPS proxy: domain => compose service and port (opens 80/443, gets certificates)
+  domains = {
+    "example.com"      = { service = "web", port = 8080 }
+    "shop.example.com" = { service = "shop", port = 3000 }
+  }
+
+  # runs on the server after the containers came up; a failing command rolls the deploy back
+  post_deploy_script = <<-EOT
+    docker compose exec -T web php artisan migrate --force
+  EOT
 }
 ```
 
@@ -106,7 +103,8 @@ The module follows a three-phase deployment process:
 
 1. **Build Phase**: Docker images are built locally from your `containers_folder`
 2. **Transfer Phase**: Images are saved using `docker save` and transferred to the server via SSH
-3. **Deploy Phase**: Images are loaded with `docker load` and Docker Compose starts the services
+3. **Deploy Phase**: Images are loaded with `docker load` and tagged as a release; Docker Compose starts what
+   changed; the deploy waits until the containers have settled and otherwise puts the previous release back
 
 A default SSH firewall is automatically created and attached to the server.
 
