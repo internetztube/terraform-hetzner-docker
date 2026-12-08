@@ -82,6 +82,18 @@ variable "env_variables" {
   default     = []
 }
 
+variable "keep_releases" {
+  description = "How many deploys stay on the server as images to roll back to"
+  type        = number
+  default     = 5
+}
+
+variable "start_timeout" {
+  description = "Seconds the containers get to come up before a deploy rolls back; 0 disables the check"
+  type        = number
+  default     = 300
+}
+
 locals {
   container_artifacts_folder_path = "${var.containers_folder}/../container-artifacts"
 }

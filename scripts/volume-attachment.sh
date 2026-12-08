@@ -9,12 +9,13 @@ set -eu
 DEVICE="/dev/disk/by-id/scsi-0HC_Volume_${VOLUME_ID}"
 MOUNT_POINT="/root/volume"
 
-# Wait for the device to be available
-if [ ! -b "${DEVICE}" ]; then
-  sleep 5
-fi
+# Wait up to a minute for the device to be available
+i=0
+while [ ! -b "${DEVICE}" ] && [ "${i}" -lt 30 ]; do
+  i=$((i + 1))
+  sleep 2
+done
 
-# Wait for the device to be available
 if [ ! -b "${DEVICE}" ]; then
   echo "Disk is not available!"
   exit 1

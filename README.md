@@ -217,6 +217,50 @@ export HCLOUD_TOKEN=your_hetzner_api_token
 terraform destroy
 ```
 
+The destroy waits until Hetzner reports the snapshot as finished (up to 60 minutes) and stops if it fails, so the
+server is never deleted before its snapshot exists. `jq` and `curl` are needed where Terraform runs.
+
+### Releases and rollback
+
+The server's own image store works as the registry. Every deploy tags its images `<container>:release-<time>`; the
+newest `keep_releases` (default 5) stay on the server, listed oldest first in `/root/releases`. The one that runs is in
+`/root/release-current`.
+
+A deploy only recreates the containers whose image or configuration changed, so a database container keeps running.
+After the start the deploy waits until every container has been running for ten seconds without a restart (and is
+healthy, if it has a health check) — up to `start_timeout` seconds. If they do not come up, the deploy puts the
+previous release back and fails.
+
+By hand, or from your own deploy steps when one of them fails:
+
+```bash
+ssh root@<server> sh /root/docker-rollback.sh              # the release before the one that runs
+ssh root@<server> sh /root/docker-rollback.sh 20261208-201737   # a named release
+```
+
+A rollback restores the images only. A database that a deploy already migrated stays migrated.
+
+`sh tests/deploy.sh` and `sh tests/build-cache.sh` run the deploy, rollback and build scripts against a local Docker
+engine.
+
+### Build cache
+
+A CI runner is new on every run and builds every layer again. With a buildx builder of the docker-container driver the
+build keeps its layers between runs — on GitHub Actions in GitHub's own cache, no registry and no token of your own:
+
+```yaml
+- uses: docker/setup-buildx-action@v3
+- uses: crazy-max/ghaction-github-runtime@v3   # exposes the cache to the build
+```
+
+Anywhere else, point `BUILD_CACHE_DIR` at a folder that survives between runs. A `docker-build.sh` of your own passes
+the flags on: `docker build ${DOCKER_BUILD_ARGS:-} -t "${CONTAINER_TAG}" .` Without such a builder nothing changes.
+
+### Changing the SSH key or base image
+
+Both would make Hetzner build a new server, so the module ignores changes to them on an existing one. To replace a
+server on purpose: `terraform apply -replace='module.<name>.hcloud_server.default'`.
+
 ## Inputs
 
 | Name                     | Description                                                    | Type                                                | Default | Required |
@@ -235,6 +279,8 @@ terraform destroy
 | firewall_ids             | Additional firewall IDs to attach to the server                | list(number)                                        | []      |    no    |
 | create_final_snapshot    | Create final snapshot on destroy; requires HCLOUD_TOKEN in env | bool                                                | true    |    no    |
 | env_variables            | Extra environment variables passed to docker-compose           | list(object({name string, value string}))           | []      |    no    |
+| keep_releases            | Deploys kept on the server as images to roll back to           | number                                              | 5       |    no    |
+| start_timeout            | Seconds the containers get to come up; 0 disables the check    | number                                              | 300     |    no    |
 
 ## Outputs
 
@@ -248,5 +294,9 @@ terraform destroy
 ## Limitations & Notes
 
 - Only ext4 formatted volumes are supported
+- A rollback covers images only, not data
+- The web container is still replaced in place: a few seconds without it on every deploy that changes it
+- The host setup scripts (packages, AWS CLI, Docker) run again once after an upgrade to 1.1.0; a Docker package
+  upgrade restarts the containers
 - SSL/TLS termination not included (consider using Traefik or similar)
 - Volume backups must be managed separately (use Hetzner server backups instead)
