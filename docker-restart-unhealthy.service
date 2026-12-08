@@ -1,0 +1,8 @@
+[Unit]
+Description=Restart containers that fail their health check
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /root/docker-restart-unhealthy.sh

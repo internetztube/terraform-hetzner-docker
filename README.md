@@ -248,6 +248,17 @@ is afterwards. To update one, change its tag.
 `sh tests/deploy.sh`, `sh tests/rolling.sh` and `sh tests/build-cache.sh` (also in CI, `.github/workflows/test.yml`) run the deploy, rollback, rolling start
 and build scripts against a local Docker engine.
 
+### Guards
+
+- **Disk space.** Before the images are loaded, the deploy checks that they fit with 1 GB to spare. If not, the
+  oldest releases are removed first (never the one that runs); if it is still short, the deploy stops before it
+  changed anything and prints what takes the space.
+- **Crash loops end the wait early.** A container that has crashed five times in a row fails the deploy after a
+  minute instead of after the whole `start_timeout`.
+- **Unhealthy containers are restarted.** Docker restarts a container that crashed, not one that runs and fails its
+  health check. A timer on the server checks every minute and restarts those (`restart_unhealthy = false` turns it
+  off). It only helps services that have a `healthcheck`.
+
 ### Domains and HTTPS
 
 One map turns on a built-in proxy (Caddy) that answers on ports 80 and 443 and sends each domain to a service of
@@ -349,6 +360,7 @@ server on purpose: `terraform apply -replace='module.<name>.hcloud_server.defaul
 | env_variables            | Extra environment variables passed to docker-compose           | list(object({name string, value string}))           | []      |    no    |
 | keep_releases            | Deploys kept on the server as images to roll back to           | number                                              | 5       |    no    |
 | start_timeout            | Seconds the containers get to come up; 0 disables the check    | number                                              | 300     |    no    |
+| restart_unhealthy        | Restart containers whose health check says unhealthy           | bool                                                | true    |    no    |
 | post_deploy_script       | Shell commands run on the server after the start               | string                                              | ""      |    no    |
 | firewall_trusted_proxies_only | Open 80/443 only to trusted_proxies                       | bool                                                | false   |    no    |
 | proxy_image              | Image of the built-in proxy, a fixed version                   | string                                              | caddy:2.11.9 | no  |
@@ -388,5 +400,6 @@ server on purpose: `terraform apply -replace='module.<name>.hcloud_server.defaul
 - **Only changed containers are recreated.** A deploy used to restart everything.
 - **The first apply on an existing server** runs the setup scripts again (a Docker package upgrade restarts the
   containers), reads the SSH host key, and records what runs as the release `initial`.
+- **Containers that fail their health check are restarted** every minute (`restart_unhealthy`, on by default).
 - **The AWS CLI is no longer installed** on new servers.
 - Everything else is opt-in: `domains`, `trusted_proxies`, `firewall_trusted_proxies_only`, `post_deploy_script`.

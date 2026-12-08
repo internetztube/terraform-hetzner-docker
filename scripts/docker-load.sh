@@ -6,12 +6,16 @@ set -eu
 
 # KEEP_RELEASES=   how many deploys stay on the server to roll back to (default 5)
 # START_TIMEOUT=   seconds the containers get to come up before the deploy rolls back (default 300, 0 = don't wait)
+# FAIL_FAST_AFTER= seconds after which a container in a crash loop ends the wait early (default 60)
+# DISK_RESERVE_KB= free space that has to remain after the images are loaded (default 1 GB)
 # ROLLING_SERVICES= compose services behind the proxy, replaced without a gap (set by the module from var.domains)
 # DEPLOY_ROOT=     only for testing the script somewhere else than /root
 
 DEPLOY_ROOT="${DEPLOY_ROOT:-/root}"
 KEEP_RELEASES="${KEEP_RELEASES:-5}"
 START_TIMEOUT="${START_TIMEOUT:-300}"
+FAIL_FAST_AFTER="${FAIL_FAST_AFTER:-60}"
+DISK_RESERVE_KB="${DISK_RESERVE_KB:-1048576}"
 RELEASES_FILE="${DEPLOY_ROOT}/releases"
 CURRENT_FILE="${DEPLOY_ROOT}/release-current"
 RELEASE="$(date -u +%Y%m%d-%H%M%S)"
@@ -20,6 +24,10 @@ RELEASE="$(date -u +%Y%m%d-%H%M%S)"
 CONFIG_DIR="${DEPLOY_ROOT}/release-config"
 
 cd "${DEPLOY_ROOT}"
+
+# docker-restart-unhealthy.sh keeps its hands off while a deploy runs
+touch "${DEPLOY_ROOT}/deploy-running"
+trap 'rm -f "${DEPLOY_ROOT}/deploy-running"' EXIT
 
 # one line per event instead of a redrawn progress display (thousands of lines in a CI log)
 export COMPOSE_PROGRESS=plain COMPOSE_ANSI=never
@@ -47,6 +55,34 @@ if [ ! -f "${RELEASES_FILE}" ]; then
 fi
 
 previous="$(cat "${CURRENT_FILE}" 2>/dev/null || true)"
+
+# Enough room for the new images? A full disk in the middle of "docker load" leaves half an image and a database
+# that cannot write. Needed: the archives' size (layers that did not change take no new space, so this is the upper
+# bound) plus ${DISK_RESERVE_KB}. If it is short, the oldest releases go first — never the one that runs — and
+# if that is not enough the deploy stops here, before anything was touched.
+disk_path="${DISK_CHECK_PATH:-$(docker info -f '{{.DockerRootDir}}' 2>/dev/null || true)}"
+free_kb() { df -Pk "${disk_path}" 2>/dev/null | awk 'NR == 2 { print $4 }'; }
+if [ -n "${names}" ] && [ -n "${disk_path}" ] && [ -n "$(free_kb)" ]; then
+  need_kb=$(( $(du -sk "${DEPLOY_ROOT}/container-artifacts" | awk '{ print $1 }') + DISK_RESERVE_KB ))
+  while [ "$(free_kb)" -lt "${need_kb}" ]; do
+    oldest="$(grep -vx "${previous}" "${RELEASES_FILE}" | head -n 1 || true)"
+    [ -n "${oldest}" ] || break
+    echo "Low on disk space: removing release ${oldest}"
+    for image in $(docker image ls --format '{{.Repository}}:{{.Tag}}' | grep ":release-${oldest}\$" || true); do
+      docker rmi "${image}" >/dev/null 2>&1 || true
+    done
+    rm -rf "${CONFIG_DIR:?}/${oldest}"
+    grep -vx "${oldest}" "${RELEASES_FILE}" > "${RELEASES_FILE}.tmp" || true
+    mv "${RELEASES_FILE}.tmp" "${RELEASES_FILE}"
+    docker image prune -f > /dev/null
+  done
+  echo "Disk: $(( $(free_kb) / 1024 )) MB free, $(( need_kb / 1024 )) MB needed (new images plus reserve)"
+  if [ "$(free_kb)" -lt "${need_kb}" ]; then
+    echo "Not enough disk space for this deploy. Nothing was changed. What takes the space:"
+    docker system df || true
+    exit 1
+  fi
+fi
 
 for name in ${names}; do
   echo "Loading Docker image: ${name}"
@@ -111,6 +147,12 @@ containers_settled() { # container ids
       stable=0
     fi
     [ "${stable}" -lt 5 ] || return 0
+    # No point in waiting out the whole timeout for a container that has crashed five times in a row
+    # (not before ${FAIL_FAST_AFTER}s: a service may fail a few times until its database answers)
+    crashing="$(echo "${waiting}" | awk '$2 == "restarting" && $5 != 0 && $3 >= 5')"
+    if [ -n "${crashing}" ] && [ "$(date +%s)" -ge "$(( end - START_TIMEOUT + FAIL_FAST_AFTER ))" ]; then
+      end=0
+    fi
     if [ "$(date +%s)" -ge "${end}" ]; then
       # say which container held the deploy up, why, and what it last printed
       echo "${waiting}" | while read -r name status restarts health code policy; do
@@ -123,7 +165,7 @@ containers_settled() { # container ids
           reason="it is \"${status}\" (exit code ${code})"
         fi
         echo ""
-        echo "NOT UP after ${START_TIMEOUT}s: ${name#/} — ${reason}. Its last lines:"
+        echo "NOT UP: ${name#/} — ${reason}. Its last lines:"
         # (the deploy log may be public: every value from .env is masked before a line is printed)
         docker logs --tail 20 "${name#/}" 2>&1 | mask_secrets | sed 's/^/    | /' || true
       done

@@ -102,6 +102,36 @@ check "with the secret masked" "$(grep -c 's3cr3t-marker-4711' "$T/log10")" 0
 check "without the new configuration" "$(docker compose -f "$T/docker-compose.yml" exec -T web sh -c 'echo ${MARK:-none}')" none
 check "configurations kept (KEEP_RELEASES=2)" "$(ls "$T/release-config" | wc -l | tr -d ' ')" 2
 
+# a crash loop ends the wait early: with five minutes of timeout the deploy still fails within one
+sleep 1
+build v8 '["false"]'
+start=$(date +%s)
+if START_TIMEOUT=300 FAIL_FAST_AFTER=10 sh "$T/docker-load.sh" > "$T/log11" 2>&1; then echo "FAIL crash loop returned 0"; FAILED=1; fi
+took=$(( $(date +%s) - start ))
+[ "$took" -lt 90 ] && echo "ok   crash loop fails fast (${took}s of 300s)" || { echo "FAIL crash loop took ${took}s"; FAILED=1; }
+check "runs v6 after the fast failure" "$(ver)" v6
+
+# no room for the images: the deploy stops before it touches anything
+before="$(cat "$T/release-current")"
+sleep 1
+build v9 '["sleep","100000"]'
+if DISK_CHECK_PATH="$T" DISK_RESERVE_KB=999999999999 sh "$T/docker-load.sh" > "$T/log12" 2>&1; then echo "FAIL deploy without disk space returned 0"; FAILED=1; else echo "ok   deploy without disk space fails"; fi
+check "says so" "$(grep -c 'Not enough disk space' "$T/log12")" 1
+check "still runs v6" "$(ver)" v6
+check "the running release was not removed" "$(grep -cx "$before" "$T/releases")" 1
+
+# the watchdog restarts a container that fails its health check — and not while a deploy runs
+docker rm -f mt-unhealthy > /dev/null 2>&1 || true
+docker run -d --name mt-unhealthy --label com.docker.compose.project=mt --health-cmd false --health-interval 1s --health-retries 1 busybox:1.36 sleep 100000 > /dev/null
+i=0; until [ "$(docker inspect -f '{{.State.Health.Status}}' mt-unhealthy)" = "unhealthy" ] || [ $i -ge 20 ]; do i=$((i + 1)); sleep 1; done
+started="$(docker inspect -f '{{.State.StartedAt}}' mt-unhealthy)"
+touch "$T/deploy-running"; sh "$MOD/scripts/docker-restart-unhealthy.sh" > /dev/null
+check "watchdog waits while a deploy runs" "$(docker inspect -f '{{.State.StartedAt}}' mt-unhealthy)" "$started"
+rm -f "$T/deploy-running"; sh "$MOD/scripts/docker-restart-unhealthy.sh" > /dev/null
+[ "$(docker inspect -f '{{.State.StartedAt}}' mt-unhealthy)" != "$started" ] && echo "ok   watchdog restarted the unhealthy container" || { echo "FAIL watchdog did not restart it"; FAILED=1; }
+check "watchdog leaves healthy containers alone" "$(dbid)" "$db1"
+docker rm -f mt-unhealthy > /dev/null 2>&1 || true
+
 docker compose -f "$T/docker-compose.yml" down -t 1 > /dev/null 2>&1
 docker image ls --format '{{.Repository}}:{{.Tag}}' mtweb | xargs docker rmi > /dev/null 2>&1 || true
 [ "$FAILED" = "0" ] && echo "ALL OK" || { echo "FAILED — logs in $T"; exit 1; }
