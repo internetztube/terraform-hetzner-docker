@@ -369,7 +369,24 @@ server on purpose: `terraform apply -replace='module.<name>.hcloud_server.defaul
 - Only ext4 formatted volumes are supported
 - A rollback covers images and configuration, not data
 - Without `domains` a changed container is replaced in place: a few seconds without it
-- The host setup scripts (packages, Docker) run again once after an upgrade to 1.1.0; a Docker package
-  upgrade restarts the containers
 - HTTPS and routing by domain are built in (`domains`); off by default
 - Volume backups must be managed separately (use Hetzner server backups instead)
+
+## Upgrading from 1.x to 2.0
+
+2.0 changes how a deploy behaves. Read this before moving an existing server to it.
+
+- **Terraform >= 1.10** and two more providers (`hashicorp/external`, `hashicorp/local`); `ssh-keyscan` where
+  Terraform runs. With a committed `.terraform.lock.hcl`, run `terraform providers lock` once.
+- **`env_variables` and `ssh_private_key` are ephemeral.** They can no longer be used anywhere that ends in the
+  state. Passing them in works as before.
+- **A deploy waits until the containers have settled** and rolls back otherwise. Two things that were silently
+  accepted before now fail a deploy: a running container that is unhealthy (a worker built from a web image inherits
+  that image's health check — add `healthcheck: { disable: true }`), and a container in a failing restart loop.
+- **No `docker compose pull` on deploy.** A registry image is fetched when missing and then stays; change its tag
+  to update it. `pull_policy: never` on locally built images is no longer needed.
+- **Only changed containers are recreated.** A deploy used to restart everything.
+- **The first apply on an existing server** runs the setup scripts again (a Docker package upgrade restarts the
+  containers), reads the SSH host key, and records what runs as the release `initial`.
+- **The AWS CLI is no longer installed** on new servers.
+- Everything else is opt-in: `domains`, `trusted_proxies`, `firewall_trusted_proxies_only`, `post_deploy_script`.

@@ -79,6 +79,21 @@ done
 # Came up means: for ten seconds in a row every container is running (or ended with 0), none is unhealthy,
 # still "starting" or between two attempts of a crash loop. Compose's own --wait is no use here: it reports a container
 # in a crash loop with "restart: always" as started.
+# Replaces every value of ${DEPLOY_ROOT}/.env (six characters or longer) in its input with ***.
+mask_secrets() {
+  awk '
+    NR == FNR { i = index($0, "="); v = substr($0, i + 1); if (i > 0 && length(v) >= 6) values[v] = 1; next }
+    {
+      for (v in values) {
+        out = ""
+        while ((p = index($0, v)) > 0) { out = out substr($0, 1, p - 1) "***"; $0 = substr($0, p + length(v)) }
+        $0 = out $0
+      }
+      print
+    }
+  ' "$( [ -f "${DEPLOY_ROOT}/.env" ] && echo "${DEPLOY_ROOT}/.env" || echo /dev/null )" -
+}
+
 containers_settled() { # container ids
   [ "${START_TIMEOUT}" != "0" ] || return 0
   [ "$#" -gt 0 ] || return 0
@@ -109,7 +124,8 @@ containers_settled() { # container ids
         fi
         echo ""
         echo "NOT UP after ${START_TIMEOUT}s: ${name#/} — ${reason}. Its last lines:"
-        docker logs --tail 20 "${name#/}" 2>&1 | sed 's/^/    | /' || true
+        # (the deploy log may be public: every value from .env is masked before a line is printed)
+        docker logs --tail 20 "${name#/}" 2>&1 | mask_secrets | sed 's/^/    | /' || true
       done
       return 1
     fi
