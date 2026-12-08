@@ -12,8 +12,9 @@ machine that runs it, uploads them by SSH and starts them. It is a one-stop shop
   has to change.
 - **A CDN is optional.** `trusted_proxies`, `firewall_trusted_proxies_only` and `redirect_http` exist for a server
   behind one (Cloudflare); nothing may depend on it.
-- **Breaking changes are allowed.** No compatibility shims and no deprecation paths: change it, and say in the
-  pull request what breaks for a project that already uses the module.
+- **The module is public** (Terraform registry): other people may use it. A new feature is optional with a safe
+  default. A change that breaks an existing caller or changes what a deploy does goes into a new major version,
+  with an entry in the README's "Upgrading" section — no compatibility shims in the code.
 - **No backup feature.** A database is just another container; the backup is Hetzner's server backup
   (`backups = true`).
 
@@ -89,6 +90,8 @@ terraform fmt -check && terraform init -backend=false && terraform validate
 - Never change something that replaces the server (`hcloud_server` arguments that force a new resource) without
   saying so loudly. `ssh_keys` and `image` are in `ignore_changes` for that reason.
 - Files the module writes locally live in `${path.module}/.proxy/`. No secrets on the runner's disk.
+- Whatever the scripts print ends in a CI log that may be public. Container output goes through `mask_secrets`
+  (`docker-load.sh`), which replaces every `.env` value.
 
 ## Reporting
 
