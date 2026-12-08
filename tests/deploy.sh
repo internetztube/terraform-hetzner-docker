@@ -27,6 +27,11 @@ services:
     healthcheck:
       test: ["CMD", "false"]
       interval: 1s
+  # a worker that does its batch, exits with 0 and is started again by the restart policy: not a crash loop
+  batch:
+    image: busybox:1.36
+    command: sleep 1
+    restart: always
 YML
 
 build() { # $1 = marker, $2 = command
