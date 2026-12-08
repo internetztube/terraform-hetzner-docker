@@ -13,17 +13,6 @@ resource "null_resource" "docker_build" {
   }
 }
 
-resource "local_sensitive_file" "env_file" {
-  # not ".env": the local_file this replaces is destroyed in the same apply, and destroying it deletes its file
-  filename        = "${path.module}/.env.docker"
-  file_permission = "0600"
-  content = join("\n", concat(
-    [for env in var.env_variables : "${env.name}=${env.value}"],
-    # with domains, compose reads the proxy's file on top of the project's own
-    local.proxy_enabled ? ["COMPOSE_FILE=docker-compose.yml:proxy/docker-compose.yml"] : [],
-  ))
-}
-
 # The proxy (only running with var.domains): its files are always written and uploaded to /root/proxy, the
 # COMPOSE_FILE line above decides whether compose uses them.
 resource "local_file" "proxy_compose" {
@@ -57,7 +46,6 @@ resource "null_resource" "docker_upload" {
   depends_on = [
     null_resource.server_ready,
     null_resource.docker_build,
-    local_sensitive_file.env_file,
     local_file.proxy_compose,
     local_file.proxy_caddyfile,
     hcloud_volume_attachment.default
@@ -69,6 +57,15 @@ resource "null_resource" "docker_upload" {
     private_key = var.ssh_private_key
     host        = hcloud_server.default.ipv4_address
     timeout     = "5m"
+  }
+
+  # First deploy with releases on a server that is already running: put its configuration aside before the
+  # uploads replace it — docker-load.sh keeps it as the release "initial", so the way back is complete.
+  provisioner "remote-exec" {
+    inline = [
+      "set -eu",
+      "if [ ! -f /root/releases ] && [ -f /root/docker-compose.yml ]; then umask 077; rm -rf /root/release-config/initial; mkdir -p /root/release-config/initial; cp /root/docker-compose.yml /root/release-config/initial/; if [ -f /root/.env ]; then cp /root/.env /root/release-config/initial/; fi; if [ -d /root/proxy ]; then cp -R /root/proxy /root/release-config/initial/proxy; fi; fi"
+    ]
   }
 
   # Upload docker-compose.yaml file.
@@ -89,9 +86,9 @@ resource "null_resource" "docker_upload" {
     destination = "/root/docker-rollback.sh"
   }
 
-  # Upload .env file.
+  # Upload .env file. From memory, not from a file resource: its content would be in the state.
   provisioner "file" {
-    source      = local_sensitive_file.env_file.filename
+    content     = local.env_file
     destination = "/root/.env"
   }
 

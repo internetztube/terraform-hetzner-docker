@@ -40,6 +40,7 @@ variable "ssh_private_key" {
   description = "Private key used for remote provisioning"
   type        = string
   sensitive   = true
+  ephemeral   = true # never written to the state or a plan file
 }
 
 variable "keep_disk" {
@@ -80,6 +81,7 @@ variable "env_variables" {
   description = "Extra environment variables passed to docker-compose"
   type        = list(object({ name = string, value = string }))
   default     = []
+  ephemeral   = true # secrets: never written to the state or a plan file, uploaded straight to the server
 }
 
 variable "keep_releases" {
@@ -106,21 +108,52 @@ variable "domains" {
     service = string
     port    = number
     https   = optional(bool, true) # false: plain HTTP for this domain (TLS ends somewhere else)
+    # false: plain HTTP is answered too instead of redirected to HTTPS — for a domain behind a CDN that still
+    # connects by HTTP (Cloudflare "Flexible"): a redirect would loop there
+    redirect_http = optional(bool, true)
   }))
   default = {}
+}
+
+variable "firewall_trusted_proxies_only" {
+  description = "Open the proxy's ports (80/443) only to trusted_proxies instead of to everyone: nobody reaches the server past the CDN. Certificates are then validated through the CDN"
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.firewall_trusted_proxies_only || length(var.trusted_proxies) > 0
+    error_message = "firewall_trusted_proxies_only needs trusted_proxies: with an empty list nobody could reach the server."
+  }
+}
+
+variable "trusted_proxies" {
+  description = "Address ranges (CIDR) of a CDN or load balancer in front of the server. Only from these the built-in proxy believes X-Forwarded-For / X-Forwarded-Proto, so the services see the visitor's address and scheme. Empty: the server is reached directly"
+  type        = list(string)
+  default     = []
 }
 
 locals {
   container_artifacts_folder_path = "${var.containers_folder}/../container-artifacts"
 
-  proxy_enabled  = length(var.domains) > 0
+  proxy_enabled = length(var.domains) > 0
+  proxy_sources = var.firewall_trusted_proxies_only ? var.trusted_proxies : ["0.0.0.0/0", "::/0"]
+  # compose's .env on the server. Built from ephemeral values, so it exists only while Terraform runs
+  env_file = join("\n", concat(
+    [for env in var.env_variables : "${env.name}=${env.value}"],
+    # with domains, compose reads the proxy's file on top of the project's own
+    local.proxy_enabled ? ["COMPOSE_FILE=docker-compose.yml:proxy/docker-compose.yml"] : [],
+  ))
   proxy_services = distinct([for domain in values(var.domains) : domain.service])
 
   # One site per domain. "dynamic a" asks Docker's DNS for the service's containers every two seconds, so during a
   # deploy the old and the new container are both upstreams; a request that hits one that is not ready (or already
   # gone) is tried again on the other for up to ten seconds.
-  caddyfile = join("\n", flatten([for name, domain in var.domains : concat(
-    [domain.https ? "${name} {" : "http://${name} {"],
+  caddyfile = join("\n", concat(
+    length(var.trusted_proxies) > 0 ? ["{", "\tservers {", "\t\ttrusted_proxies static ${join(" ", var.trusted_proxies)}", "\t}", "}", ""] : [],
+    local.caddy_sites,
+  ))
+  caddy_sites = flatten([for name, domain in var.domains : concat(
+    [!domain.https ? "http://${name} {" : domain.redirect_http ? "${name} {" : "http://${name}, https://${name} {"],
     [
       "\treverse_proxy {",
       "\t\tdynamic a {",
@@ -134,5 +167,5 @@ locals {
       "}",
       "",
     ],
-  )]))
+  )])
 }

@@ -16,7 +16,7 @@ server creation, optional volume and floating IP attachment, and uploads contain
 
 ## Requirements
 
-- Terraform >= 1.0
+- Terraform >= 1.10
 - Hetzner Cloud provider
 - Docker installed locally (for building images)
 - `docker` and `docker-compose` commands available in your PATH
@@ -238,9 +238,14 @@ ssh root@<server> sh /root/docker-rollback.sh              # the release before 
 ssh root@<server> sh /root/docker-rollback.sh 20261208-201737   # a named release
 ```
 
-A rollback restores the images only. A database that a deploy already migrated stays migrated.
+A rollback restores the images and the configuration they ran with (compose file, `.env`, proxy files — kept per
+release in `/root/release-config`, readable by root only). Not data: a database that a deploy already migrated stays
+migrated. After rotating a secret, the old value stays in the kept releases until they age out.
 
-`sh tests/deploy.sh`, `sh tests/rolling.sh` and `sh tests/build-cache.sh` run the deploy, rollback, rolling start
+A deploy does not run `docker compose pull`: an image from a registry is fetched when it is missing and stays as it
+is afterwards. To update one, change its tag.
+
+`sh tests/deploy.sh`, `sh tests/rolling.sh` and `sh tests/build-cache.sh` (also in CI, `.github/workflows/test.yml`) run the deploy, rollback, rolling start
 and build scripts against a local Docker engine.
 
 ### Domains and HTTPS
@@ -262,13 +267,22 @@ That is the whole configuration. The module adds the proxy to the compose projec
 gets a certificate per domain from Let's Encrypt. The services need no `ports:` of their own — remove a `"80:…"`
 mapping, the proxy holds port 80.
 
-- **Behind Cloudflare** (proxied DNS): set the zone to "Full (strict)" — "Flexible" ends in a redirect loop. If the
-  first certificate does not arrive, set the record to "DNS only" until it has.
+- **Behind Cloudflare** (proxied DNS): with the zone on "Flexible" the redirect to HTTPS loops. Add
+  `redirect_http = false` to the domain: it answers on HTTP and HTTPS, the certificate arrives in the background,
+  and the zone can move to "Full (strict)" at any time without a gap (Cloudflare's "Always Use HTTPS" does the
+  redirect for visitors).
 
 - **Plain HTTP** for a domain (TLS ends somewhere else): `{ service = "web", port = 8080, https = false }`.
 - **No gap on deploy**: a service behind the proxy is replaced by starting the new container beside the old one; the
   old one goes when the new one has settled. This needs a service that can run twice for a moment — no
   `container_name`, no host port — and applies when only its image changed.
+- **Behind a CDN or load balancer**, list its address ranges in `trusted_proxies`. Only from these the proxy believes
+  `X-Forwarded-For` / `X-Forwarded-Proto`, so the services see the visitor's address and scheme and not the CDN's.
+  For Cloudflare: `trusted_proxies = concat(data.cloudflare_ip_ranges.cf.ipv4_cidrs, data.cloudflare_ip_ranges.cf.ipv6_cidrs)`.
+  Leave it empty when visitors reach the server directly.
+- **Nobody past the CDN**: `firewall_trusted_proxies_only = true` opens 80/443 only to `trusted_proxies`. A request
+  to the server's address that does not come from the CDN gets no answer. Certificates are then validated through
+  the CDN. A firewall of your own that opens port 80 (`firewall_ids`) has to be narrowed as well.
 - The proxy's service is called `edge-proxy`; its certificates live in `/root/proxy-data`.
 
 ### Steps after the start
@@ -294,6 +308,14 @@ build keeps its layers between runs — on GitHub Actions in GitHub's own cache,
 
 Anywhere else, point `BUILD_CACHE_DIR` at a folder that survives between runs. A `docker-build.sh` of your own passes
 the flags on: `docker build ${DOCKER_BUILD_ARGS:-} -t "${CONTAINER_TAG}" .` Without such a builder nothing changes.
+
+### Secrets
+
+`env_variables` and `ssh_private_key` are ephemeral: Terraform never writes them to the state or to a plan file, the
+`.env` goes from memory straight to the server (needs Terraform 1.10 or newer). What Terraform creates itself — an
+access key from another resource that you pass in — is in the state by that resource, not by this module. A state
+written by an older version of the module still holds the old `.env`: rotate what was in it, or delete the old state
+versions.
 
 ### Changing the SSH key or base image
 
@@ -321,6 +343,8 @@ server on purpose: `terraform apply -replace='module.<name>.hcloud_server.defaul
 | keep_releases            | Deploys kept on the server as images to roll back to           | number                                              | 5       |    no    |
 | start_timeout            | Seconds the containers get to come up; 0 disables the check    | number                                              | 300     |    no    |
 | post_deploy_script       | Shell commands run on the server after the start               | string                                              | ""      |    no    |
+| firewall_trusted_proxies_only | Open 80/443 only to trusted_proxies                       | bool                                                | false   |    no    |
+| trusted_proxies          | CIDR ranges of a CDN / load balancer whose forwarded headers count | list(string)                                    | []      |    no    |
 | domains                  | Domain => service and port for the built-in HTTPS proxy        | map(object({service string, port number, https bool})) | {}   |    no    |
 
 ## Outputs
@@ -335,7 +359,7 @@ server on purpose: `terraform apply -replace='module.<name>.hcloud_server.defaul
 ## Limitations & Notes
 
 - Only ext4 formatted volumes are supported
-- A rollback covers images only, not data
+- A rollback covers images and configuration, not data
 - Without `domains` a changed container is replaced in place: a few seconds without it
 - The host setup scripts (packages, AWS CLI, Docker) run again once after an upgrade to 1.1.0; a Docker package
   upgrade restarts the containers

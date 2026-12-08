@@ -65,6 +65,13 @@ for dir in */; do
     mv "${cache_new}" "${cache}"
   fi
 
+  if ! docker image inspect "${CONTAINER_TAG}" > /dev/null 2>&1; then
+    echo "${CONTAINER_NAME}: the build left no image ${CONTAINER_TAG} in the Docker engine."
+    echo "With a buildx builder (docker/setup-buildx-action) a docker-build.sh of its own has to pass the module's flags on:"
+    echo "  docker build \${DOCKER_BUILD_ARGS:-} -t \"\${CONTAINER_TAG}\" ."
+    exit 1
+  fi
+
   cd "${CONTAINERS_FOLDER_PATH}/${CONTAINER_NAME}" || exit 1
   docker save -o "${CONTAINERS_ARTIFACTS_FOLDER_PATH}/${CONTAINER_NAME}.tar" "${CONTAINER_TAG}"
 done
