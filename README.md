@@ -246,14 +246,14 @@ and build scripts against a local Docker engine.
 ### Domains and HTTPS
 
 One map turns on a built-in proxy (Caddy) that answers on ports 80 and 443 and sends each domain to a service of
-your compose file:
+your compose file. HTTPS is automatic: the proxy gets and renews a certificate per domain on its own.
 
 ```hcl
 module "app" {
   # …
   domains = {
-    "example.com"      = "web:8080"
-    "shop.example.com" = "shop:3000"
+    "example.com"      = { service = "web", port = 8080 }
+    "shop.example.com" = { service = "shop", port = 3000 }
   }
 }
 ```
@@ -270,7 +270,7 @@ mapping, the proxy holds port 80.
   tls_private_key = tls_private_key.app.private_key_pem
   ```
 
-- **Plain HTTP** for a domain (TLS ends somewhere else): write it as `"http://example.com" = "web:8080"`.
+- **Plain HTTP** for a domain (TLS ends somewhere else): `{ service = "web", port = 8080, https = false }`.
 - **No gap on deploy**: a service behind the proxy is replaced by starting the new container beside the old one; the
   old one goes when the new one has settled. This needs a service that can run twice for a moment — no
   `container_name`, no host port — and applies when only its image changed.
@@ -326,7 +326,7 @@ server on purpose: `terraform apply -replace='module.<name>.hcloud_server.defaul
 | keep_releases            | Deploys kept on the server as images to roll back to           | number                                              | 5       |    no    |
 | start_timeout            | Seconds the containers get to come up; 0 disables the check    | number                                              | 300     |    no    |
 | post_deploy_script       | Shell commands run on the server after the start               | string                                              | ""      |    no    |
-| domains                  | Domain => "service:port" for the built-in HTTPS proxy          | map(string)                                         | {}      |    no    |
+| domains                  | Domain => service and port for the built-in HTTPS proxy        | map(object({service string, port number, https bool})) | {}   |    no    |
 | tls_certificate          | Certificate (PEM) for all domains instead of Let's Encrypt     | string                                              | null    |    no    |
 | tls_private_key          | Private key (PEM) of tls_certificate                           | string                                              | null    |    no    |
 
