@@ -317,6 +317,13 @@ access key from another resource that you pass in — is in the state by that re
 written by an older version of the module still holds the old `.env`: rotate what was in it, or delete the old state
 versions.
 
+### SSH host key
+
+The server's SSH host key is read once, right after the server exists, and kept in the state. Every later
+connection verifies it: a machine that answers on the server's address with another key is refused ("key mismatch").
+A replaced server is read again. The first contact itself is trusted — the address comes from Hetzner's API.
+Needs `ssh-keyscan` where Terraform runs.
+
 ### Changing the SSH key or base image
 
 Both would make Hetzner build a new server, so the module ignores changes to them on an existing one. To replace a
@@ -344,6 +351,7 @@ server on purpose: `terraform apply -replace='module.<name>.hcloud_server.defaul
 | start_timeout            | Seconds the containers get to come up; 0 disables the check    | number                                              | 300     |    no    |
 | post_deploy_script       | Shell commands run on the server after the start               | string                                              | ""      |    no    |
 | firewall_trusted_proxies_only | Open 80/443 only to trusted_proxies                       | bool                                                | false   |    no    |
+| proxy_image              | Image of the built-in proxy, a fixed version                   | string                                              | caddy:2.11.9 | no  |
 | trusted_proxies          | CIDR ranges of a CDN / load balancer whose forwarded headers count | list(string)                                    | []      |    no    |
 | domains                  | Domain => service and port for the built-in HTTPS proxy        | map(object({service string, port number, https bool})) | {}   |    no    |
 

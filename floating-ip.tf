@@ -20,6 +20,7 @@ resource "null_resource" "floating_ip_attachment" {
     user        = "root"
     private_key = var.ssh_private_key
     host        = hcloud_server.default.ipv4_address
+    host_key    = terraform_data.ssh_host_key.output
     timeout     = "5m"
   }
 

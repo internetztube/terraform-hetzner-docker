@@ -20,7 +20,7 @@ resource "local_file" "proxy_compose" {
   content  = <<-EOT
     services:
       edge-proxy:
-        image: caddy:2
+        image: ${var.proxy_image}
         restart: always
         ports:
           - "80:80"
@@ -56,6 +56,7 @@ resource "null_resource" "docker_upload" {
     user        = "root"
     private_key = var.ssh_private_key
     host        = hcloud_server.default.ipv4_address
+    host_key    = terraform_data.ssh_host_key.output
     timeout     = "5m"
   }
 
