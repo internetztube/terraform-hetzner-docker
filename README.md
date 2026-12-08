@@ -238,9 +238,14 @@ ssh root@<server> sh /root/docker-rollback.sh              # the release before 
 ssh root@<server> sh /root/docker-rollback.sh 20261208-201737   # a named release
 ```
 
-A rollback restores the images only. A database that a deploy already migrated stays migrated.
+A rollback restores the images and the configuration they ran with (compose file, `.env`, proxy files — kept per
+release in `/root/release-config`, readable by root only). Not data: a database that a deploy already migrated stays
+migrated. After rotating a secret, the old value stays in the kept releases until they age out.
 
-`sh tests/deploy.sh`, `sh tests/rolling.sh` and `sh tests/build-cache.sh` run the deploy, rollback, rolling start
+A deploy does not run `docker compose pull`: an image from a registry is fetched when it is missing and stays as it
+is afterwards. To update one, change its tag.
+
+`sh tests/deploy.sh`, `sh tests/rolling.sh` and `sh tests/build-cache.sh` (also in CI, `.github/workflows/test.yml`) run the deploy, rollback, rolling start
 and build scripts against a local Docker engine.
 
 ### Domains and HTTPS
@@ -271,6 +276,10 @@ mapping, the proxy holds port 80.
 - **No gap on deploy**: a service behind the proxy is replaced by starting the new container beside the old one; the
   old one goes when the new one has settled. This needs a service that can run twice for a moment — no
   `container_name`, no host port — and applies when only its image changed.
+- **Behind a CDN or load balancer**, list its address ranges in `trusted_proxies`. Only from these the proxy believes
+  `X-Forwarded-For` / `X-Forwarded-Proto`, so the services see the visitor's address and scheme and not the CDN's.
+  For Cloudflare: `trusted_proxies = concat(data.cloudflare_ip_ranges.cf.ipv4_cidrs, data.cloudflare_ip_ranges.cf.ipv6_cidrs)`.
+  Leave it empty when visitors reach the server directly.
 - The proxy's service is called `edge-proxy`; its certificates live in `/root/proxy-data`.
 
 ### Steps after the start
@@ -323,6 +332,7 @@ server on purpose: `terraform apply -replace='module.<name>.hcloud_server.defaul
 | keep_releases            | Deploys kept on the server as images to roll back to           | number                                              | 5       |    no    |
 | start_timeout            | Seconds the containers get to come up; 0 disables the check    | number                                              | 300     |    no    |
 | post_deploy_script       | Shell commands run on the server after the start               | string                                              | ""      |    no    |
+| trusted_proxies          | CIDR ranges of a CDN / load balancer whose forwarded headers count | list(string)                                    | []      |    no    |
 | domains                  | Domain => service and port for the built-in HTTPS proxy        | map(object({service string, port number, https bool})) | {}   |    no    |
 
 ## Outputs
@@ -337,7 +347,7 @@ server on purpose: `terraform apply -replace='module.<name>.hcloud_server.defaul
 ## Limitations & Notes
 
 - Only ext4 formatted volumes are supported
-- A rollback covers images only, not data
+- A rollback covers images and configuration, not data
 - Without `domains` a changed container is replaced in place: a few seconds without it
 - The host setup scripts (packages, AWS CLI, Docker) run again once after an upgrade to 1.1.0; a Docker package
   upgrade restarts the containers

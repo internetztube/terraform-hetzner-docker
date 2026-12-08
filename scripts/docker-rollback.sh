@@ -7,7 +7,8 @@ set -eu
 
 # Without an argument: back to the release before the one that runs. With one: to that release
 # (the list is /root/releases, oldest first; the one that runs is in /root/release-current).
-# Images only: a database that a deploy already migrated stays migrated.
+# Images and configuration (compose file, .env, proxy files) — not data: a database that a deploy already
+# migrated stays migrated.
 
 DEPLOY_ROOT="${DEPLOY_ROOT:-/root}"
 RELEASES_FILE="${DEPLOY_ROOT}/releases"
@@ -39,6 +40,20 @@ if [ "${found}" = "0" ]; then
 fi
 
 cd "${DEPLOY_ROOT}"
+config="${DEPLOY_ROOT}/release-config/${target}"
+if [ -f "${config}/docker-compose.yml" ]; then
+  echo "Configuration of release ${target} restored"
+  cp "${config}/docker-compose.yml" docker-compose.yml
+  [ ! -f "${config}/.env" ] || cp "${config}/.env" .env
+  if [ -d "${config}/proxy" ]; then
+    rm -rf proxy
+    cp -R "${config}/proxy" proxy
+  fi
+else
+  echo "No stored configuration for release ${target}: the files on the server stay as they are"
+fi
 docker compose up -d --remove-orphans
+# the proxy reads its Caddyfile once
+[ -z "$(docker compose ps -q edge-proxy 2>/dev/null || true)" ] || docker compose exec -T edge-proxy caddy reload --config /etc/caddy/Caddyfile || true
 echo "${target}" > "${CURRENT_FILE}"
 echo "Release ${target} is running."

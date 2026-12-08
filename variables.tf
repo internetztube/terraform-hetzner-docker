@@ -113,6 +113,12 @@ variable "domains" {
   default = {}
 }
 
+variable "trusted_proxies" {
+  description = "Address ranges (CIDR) of a CDN or load balancer in front of the server. Only from these the built-in proxy believes X-Forwarded-For / X-Forwarded-Proto, so the services see the visitor's address and scheme. Empty: the server is reached directly"
+  type        = list(string)
+  default     = []
+}
+
 locals {
   container_artifacts_folder_path = "${var.containers_folder}/../container-artifacts"
 
@@ -122,7 +128,11 @@ locals {
   # One site per domain. "dynamic a" asks Docker's DNS for the service's containers every two seconds, so during a
   # deploy the old and the new container are both upstreams; a request that hits one that is not ready (or already
   # gone) is tried again on the other for up to ten seconds.
-  caddyfile = join("\n", flatten([for name, domain in var.domains : concat(
+  caddyfile = join("\n", concat(
+    length(var.trusted_proxies) > 0 ? ["{", "\tservers {", "\t\ttrusted_proxies static ${join(" ", var.trusted_proxies)}", "\t}", "}", ""] : [],
+    local.caddy_sites,
+  ))
+  caddy_sites = flatten([for name, domain in var.domains : concat(
     [!domain.https ? "http://${name} {" : domain.redirect_http ? "${name} {" : "http://${name}, https://${name} {"],
     [
       "\treverse_proxy {",
@@ -137,5 +147,5 @@ locals {
       "}",
       "",
     ],
-  )]))
+  )])
 }

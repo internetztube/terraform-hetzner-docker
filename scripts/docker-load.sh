@@ -15,6 +15,9 @@ START_TIMEOUT="${START_TIMEOUT:-300}"
 RELEASES_FILE="${DEPLOY_ROOT}/releases"
 CURRENT_FILE="${DEPLOY_ROOT}/release-current"
 RELEASE="$(date -u +%Y%m%d-%H%M%S)"
+# A release is its images and the configuration they ran with (compose file, .env, proxy files): kept per
+# release in ${CONFIG_DIR}, so a rollback also takes back a changed compose file. Readable by root only (.env).
+CONFIG_DIR="${DEPLOY_ROOT}/release-config"
 
 cd "${DEPLOY_ROOT}"
 
@@ -36,6 +39,8 @@ if [ ! -f "${RELEASES_FILE}" ]; then
     fi
   done
   [ ! -f "${CURRENT_FILE}" ] || echo "initial" >> "${RELEASES_FILE}"
+  # (its configuration was put aside by the upload step, before the new files replaced it)
+  [ -f "${CURRENT_FILE}" ] || rm -rf "${CONFIG_DIR}/initial"
 fi
 
 previous="$(cat "${CURRENT_FILE}" 2>/dev/null || true)"
@@ -62,17 +67,9 @@ yq -r "
   chmod -R 775 "$host"
 done
 
-# Pull the images that come from a registry — not the ones that were just loaded from the archives: compose
-# reports those as pull errors (projects worked around it with "pull_policy: never" on every service).
-pull=""
-for service in $(docker compose config --services); do
-  image="$(docker compose config --format json | jq -r --arg s "${service}" '.services[$s].image // empty')"
-  case " ${names} " in
-    *" ${image%%:*} "*) ;;
-    *) pull="${pull} ${service}" ;;
-  esac
-done
-[ -z "${pull}" ] || docker compose pull --ignore-pull-failures ${pull}
+# No "docker compose pull": "up" fetches an image that is missing, and nothing else. A pull on every deploy
+# moved floating tags (mysql:9) to whatever was newest that day — an upgrade nobody asked for. To update such an
+# image, change its tag (or pull it by hand on the server).
 
 # Start. "up" recreates only the containers whose image or configuration changed — a database that did not
 # change keeps running (a restart of the whole project took every container down on every deploy).
@@ -186,6 +183,11 @@ if [ "${started}" = "0" ]; then
 fi
 
 echo "${RELEASE}" > "${CURRENT_FILE}"
+( umask 077
+  mkdir -p "${CONFIG_DIR}/${RELEASE}"
+  cp docker-compose.yml "${CONFIG_DIR}/${RELEASE}/"
+  [ ! -f .env ] || cp .env "${CONFIG_DIR}/${RELEASE}/"
+  [ ! -d proxy ] || cp -R proxy "${CONFIG_DIR}/${RELEASE}/proxy" )
 
 # Keep the newest ${KEEP_RELEASES} releases, delete the tags of older ones.
 total="$(wc -l < "${RELEASES_FILE}" | tr -d ' ')"
@@ -194,6 +196,7 @@ if [ "${total}" -gt "${KEEP_RELEASES}" ]; then
     for image in $(docker image ls --format '{{.Repository}}:{{.Tag}}' | grep ":release-${old}\$" || true); do
       docker rmi "${image}" >/dev/null 2>&1 || true
     done
+    rm -rf "${CONFIG_DIR:?}/${old}"
   done
   tail -n "${KEEP_RELEASES}" "${RELEASES_FILE}" > "${RELEASES_FILE}.tmp"
   mv "${RELEASES_FILE}.tmp" "${RELEASES_FILE}"

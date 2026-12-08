@@ -71,6 +71,15 @@ resource "null_resource" "docker_upload" {
     timeout     = "5m"
   }
 
+  # First deploy with releases on a server that is already running: put its configuration aside before the
+  # uploads replace it — docker-load.sh keeps it as the release "initial", so the way back is complete.
+  provisioner "remote-exec" {
+    inline = [
+      "set -eu",
+      "if [ ! -f /root/releases ] && [ -f /root/docker-compose.yml ]; then umask 077; rm -rf /root/release-config/initial; mkdir -p /root/release-config/initial; cp /root/docker-compose.yml /root/release-config/initial/; if [ -f /root/.env ]; then cp /root/.env /root/release-config/initial/; fi; if [ -d /root/proxy ]; then cp -R /root/proxy /root/release-config/initial/proxy; fi; fi"
+    ]
+  }
+
   # Upload docker-compose.yaml file.
   provisioner "file" {
     source      = var.docker_compose_file_path

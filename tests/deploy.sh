@@ -64,6 +64,28 @@ build v6 '["sleep","100000"]'; sh "$T/docker-load.sh" > "$T/log9" 2>&1; check "d
 check "post-deploy script ran" "$(cat "$T/post-deploy-ran" 2>/dev/null)" ok
 check "no pull attempt for the loaded image" "$(grep -ci 'mtweb.*pull\|pull.*mtweb' "$T/log9" || true)" 0
 
+# a deploy that changes the compose file and does not come up: the rollback takes the file back too
+cp "$T/docker-compose.yml" "$T/compose.before"
+cat > "$T/docker-compose.yml" <<'YML'
+services:
+  web:
+    image: mtweb:latest
+    restart: always
+    environment:
+      MARK: new
+  db:
+    image: busybox:1.36
+    command: sleep 100000
+    restart: always
+YML
+sleep 1
+build v7 '["false"]'
+if sh "$T/docker-load.sh" > "$T/log10" 2>&1; then echo "FAIL broken deploy with a new compose file returned 0"; FAILED=1; else echo "ok   broken deploy with a new compose file fails"; fi
+check "compose file restored by the rollback" "$(cmp -s "$T/docker-compose.yml" "$T/compose.before" && echo same || echo differs)" same
+check "runs v6 again" "$(ver)" v6
+check "without the new configuration" "$(docker compose -f "$T/docker-compose.yml" exec -T web sh -c 'echo ${MARK:-none}')" none
+check "configurations kept (KEEP_RELEASES=2)" "$(ls "$T/release-config" | wc -l | tr -d ' ')" 2
+
 docker compose -f "$T/docker-compose.yml" down -t 1 > /dev/null 2>&1
 docker image ls --format '{{.Repository}}:{{.Tag}}' mtweb | xargs docker rmi > /dev/null 2>&1 || true
 [ "$FAILED" = "0" ] && echo "ALL OK" || { echo "FAILED — logs in $T"; exit 1; }
