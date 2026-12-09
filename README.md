@@ -143,7 +143,8 @@ docker build --build-arg nvmrc="$(cat src/.nvmrc)" -t "${CONTAINER_TAG}" -f Dock
 ```
 
 **Environment Variables**: Variables from `env_variables` are written to `./.env` on the server and are available
-within `docker-compose.yml` using `${VARIABLE_NAME}` syntax.
+within `docker-compose.yml` using `${VARIABLE_NAME}` syntax. A value arrives exactly as given — `$`, `#`, quotes,
+spaces and line breaks included (a private key over several lines) — so pass it as it is, without quoting it yourself.
 
 **Example docker-compose.yml**:
 
@@ -191,10 +192,12 @@ volumes:
   - ./storage/mysql:/var/lib/mysql      # Database persists here
 ```
 
-The module automatically creates any folders referenced in `docker-compose.yml` that don't already exist on the host.
+For a service with `user:`, the module creates the host folders of its volumes that do not exist yet, owned by that
+user. A folder that exists is left alone, with its owner and modes.
 
 If you attach a Hetzner volume, it will be mounted at `/root/volume` on the server. You can reference this path in
-your `docker-compose.yml` volume mappings.
+your `docker-compose.yml` volume mappings. Docker starts only when the volume is mounted: after a reboot without it
+the server still answers SSH, but no container runs — and none writes into the empty folder underneath.
 
 ### SSH Key Requirements
 
@@ -244,7 +247,9 @@ A deploy does not run `docker compose pull`: an image from a registry is fetched
 is afterwards. To update one, change its tag.
 
 `sh tests/deploy.sh`, `sh tests/rolling.sh` and `sh tests/build-cache.sh` (also in CI, `.github/workflows/test.yml`) run the deploy, rollback, rolling start
-and build scripts against a local Docker engine.
+and build scripts against a local Docker engine. `tests/server/run.sh` runs the whole module on a real server at
+Hetzner (deploy, reboot, second deploy) and deletes everything it made afterwards; in CI it needs the secret
+`HCLOUD_TOKEN` of a project that holds nothing else.
 
 ### Guards
 
@@ -410,10 +415,17 @@ server on purpose: `terraform apply -replace='module.<name>.hcloud_server.defaul
 
 - **The server installs Docker engine updates itself** (the containers keep running), and password logins over
   SSH are switched off.
-- **Terraform >= 1.10** and two more providers (`hashicorp/external`, `hashicorp/local`); `ssh-keyscan` where
+- **Terraform >= 1.10** and one more provider (`hashicorp/external`); `ssh-keyscan` where
   Terraform runs. With a committed `.terraform.lock.hcl`, run `terraform providers lock` once.
 - **`env_variables` and `ssh_private_key` are ephemeral.** They can no longer be used anywhere that ends in the
   state. Passing them in works as before.
+- **Values in `env_variables` arrive exactly as given.** Before, `$NAME` inside a value was replaced, ` #` cut it
+  off and a line break ended it. If you quoted or escaped a value to get around that (`"..."`, `$$`), take the
+  quoting out again. Names may only consist of letters, digits and underscores.
+- **Existing volume folders are no longer re-owned.** The module used to `chown -R` and `chmod -R 775` them on
+  every deploy; now it only creates the ones that are missing. If you change a service's `user:`, change the
+  folder's owner yourself.
+- **With a volume, Docker waits for its mount** at boot.
 - **A deploy waits until the containers have settled** and rolls back otherwise. Two things that were silently
   accepted before now fail a deploy: a running container that is unhealthy (a worker built from a web image inherits
   that image's health check — add `healthcheck: { disable: true }`), and a container in a failing restart loop.

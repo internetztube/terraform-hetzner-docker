@@ -68,13 +68,19 @@ Every rule here was paid for with a failed production deploy:
 sh tests/deploy.sh        # releases, automatic and manual rollback, configuration rollback, post-deploy step
 sh tests/rolling.sh       # requests through the proxy during a good and a broken deploy: none may fail
 bash tests/build-cache.sh # layer cache on a new builder (add "gha" on GitHub Actions)
+HCLOUD_TOKEN=… bash tests/server/run.sh # a real server: deploy, reboot, second deploy — then deletes everything
 terraform fmt -check && terraform init -backend=false && terraform validate
 ```
 
 - The tests need a running Docker engine and take a few minutes. Run the one that covers what you changed.
 - A change to `docker-load.sh` gets a case in `tests/deploy.sh` — put the awkward container into its compose file.
-- **The tests do not cover a real server**: the path through Terraform, the firewall, the setup scripts and
-  Let's Encrypt only run in a project's deploy. Say so when you report; do not write "tested" for those.
+- `tests/server/run.sh` is the only test of the path through Terraform, the setup scripts, systemd and the
+  volume. In CI it runs where the secret `HCLOUD_TOKEN` is (a Hetzner project that holds nothing else). It must
+  leave nothing behind: everything it makes is named `tf-docker-test-…`, `sweep.sh` deletes by that prefix after
+  the run, before the next one and every night, and fails if something is left. Never give a test resource
+  another name, and never switch on `create_final_snapshot` or `backups` there.
+- **Not covered anywhere**: Let's Encrypt (the test server has no domain), the firewall narrowed to a CDN, a
+  floating IP. Say so when you report; do not write "tested" for those.
 - The projects (indies.at, radiomonitoring.at) pin the module to a commit (`?ref=<sha>`). After a merge here, their
   pin has to be moved by a pull request there — merging that pull request deploys.
 
@@ -94,7 +100,10 @@ terraform fmt -check && terraform init -backend=false && terraform validate
 - Deploy resources are `null_resource`s with `timestamp()` triggers: they run on every apply.
 - Never change something that replaces the server (`hcloud_server` arguments that force a new resource) without
   saying so loudly. `ssh_keys` and `image` are in `ignore_changes` for that reason.
-- Files the module writes locally live in `${path.module}/.proxy/`. No secrets on the runner's disk.
+- The module writes no files where Terraform runs: what goes to the server is uploaded from memory
+  (`provisioner "file"` with `content`). A file beside the module would be shared by every instance of it.
+- `.env` is written for compose's parser only (`local.env_file`: double quotes, `\\ " $` and line breaks escaped).
+  Nothing else may read it as a shell or systemd file; `mask_secrets` decodes the same format.
 - Whatever the scripts print ends in a CI log that may be public. Container output goes through `mask_secrets`
   (`docker-load.sh`), which replaces every `.env` value.
 

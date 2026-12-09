@@ -82,6 +82,11 @@ variable "env_variables" {
   type        = list(object({ name = string, value = string }))
   default     = []
   ephemeral   = true # secrets: never written to the state or a plan file, uploaded straight to the server
+
+  validation {
+    condition     = alltrue([for env in var.env_variables : can(regex("^[A-Za-z_][A-Za-z0-9_]*$", env.name))])
+    error_message = "A name in env_variables may only consist of letters, digits and underscores, and not start with a digit."
+  }
 }
 
 variable "keep_releases" {
@@ -124,10 +129,32 @@ locals {
   behind_cdn    = length(var.trusted_proxies) > 0
   proxy_sources = local.behind_cdn ? var.trusted_proxies : ["0.0.0.0/0", "::/0"]
   # the newest release of major version 2: docker-update-proxy.sh pulls it every night (security fixes)
-  proxy_image = "caddy:2"
+  proxy_image   = "caddy:2"
+  proxy_compose = <<-EOT
+    services:
+      edge-proxy:
+        image: ${local.proxy_image}
+        restart: always
+        ports:
+          - "80:80"
+          - "443:443"
+          - "443:443/udp"
+        # The one container that faces the internet: a read-only file system, no privileges but binding its
+        # ports, and no way to gain any.
+        read_only: true
+        cap_drop: [ALL]
+        cap_add: [NET_BIND_SERVICE]
+        security_opt: ["no-new-privileges:true"]
+        tmpfs: [/config]
+        volumes:
+          - ./proxy:/etc/caddy:ro
+          - ./proxy-data:/data
+  EOT
   # compose's .env on the server. Built from ephemeral values, so it exists only while Terraform runs
   env_file = join("\n", concat(
-    [for env in var.env_variables : "${env.name}=${env.value}"],
+    # every value in double quotes with \\ " $ and line breaks escaped: compose hands it to the containers exactly
+    # as given (unquoted, "pa$word", "a #b" or a private key over several lines arrived broken)
+    [for env in var.env_variables : "${env.name}=\"${replace(replace(replace(replace(replace(env.value, "\\", "\\\\"), "\"", "\\\""), "$", "\\$"), "\n", "\\n"), "\r", "\\r")}\""],
     # with domains, compose reads the proxy's file on top of the project's own
     local.proxy_enabled ? ["COMPOSE_FILE=docker-compose.yml:proxy/docker-compose.yml"] : [],
   ))

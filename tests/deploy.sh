@@ -7,8 +7,9 @@ set -eu
 MOD="$(cd "$(dirname "$0")/.." && pwd)"; T="$(mktemp -d)"
 mkdir -p "$T/container-artifacts" "$T/bin" "$T/build"
 cp "$MOD/scripts/docker-load.sh" "$MOD/scripts/docker-rollback.sh" "$T/"
-# the server has python-yq; this machine's yq speaks another dialect — the volume-folder step is not under test
-printf '#!/bin/sh\nexit 0\n' > "$T/bin/yq"; chmod +x "$T/bin/yq"
+# the server has python-yq; this machine's yq speaks another dialect — a stand-in that answers what the server's
+# would for a service with "user:" and two volumes (a folder on the host, a named volume)
+printf '#!/bin/sh\necho "./storage/app %s:%s"\necho "named-volume %s:%s"\n' "$(id -u)" "$(id -g)" "$(id -u)" "$(id -g)" > "$T/bin/yq"; chmod +x "$T/bin/yq"
 export PATH="$T/bin:$PATH" DEPLOY_ROOT="$T" START_TIMEOUT=20 KEEP_RELEASES=2
 
 cat > "$T/docker-compose.yml" <<'YML'
@@ -46,8 +47,15 @@ FAILED=0
 
 build v1 '["sleep","100000"]'; sh "$T/docker-load.sh" > "$T/log1" 2>&1; check "deploy 1 runs" "$(ver)" v1
 db1=$(dbid); sleep 1
+mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+check "volume folder created for the service's user" "$(mode "$T/storage/app")" 775
+check "a named volume is not a folder" "$([ -e "$T/named-volume" ] && echo there || echo none)" none
+# what the service does with its folder afterwards is the service's business
+chmod 700 "$T/storage/app"; touch "$T/storage/app/private.key"; chmod 600 "$T/storage/app/private.key"
 build v2 '["sleep","100000"]'; sh "$T/docker-load.sh" > "$T/log2" 2>&1; check "deploy 2 runs" "$(ver)" v2
 check "db container untouched by deploy 2" "$(dbid)" "$db1"
+check "an existing volume folder keeps its mode" "$(mode "$T/storage/app")" 700
+check "and so do the files in it" "$(mode "$T/storage/app/private.key")" 600
 r2=$(cat "$T/release-current"); sleep 1
 
 build v3 '["sh","-c","exit 1"]'
@@ -92,13 +100,15 @@ services:
 YML
 sleep 1
 # the broken container prints a secret from .env before it dies: the deploy log must not show it
-echo "API_TOKEN=s3cr3t-marker-4711" > "$T/.env"
-build v7 '["sh","-c","echo connecting with s3cr3t-marker-4711; exit 1"]'
+# (.env as the module writes it: in double quotes, with \ " $ and line breaks escaped)
+printf '%s\n' 'API_TOKEN="s3cr3t-\$marker-\"4711"' 'PRIVATE_KEY="-----BEGIN-----\nk3y-line-one\n-----END-----"' > "$T/.env"
+build v7 '["sh","-c","echo connecting with s3cr3t-\\$marker-\\\"4711 and k3y-line-one; exit 1"]'
 if sh "$T/docker-load.sh" > "$T/log10" 2>&1; then echo "FAIL broken deploy with a new compose file returned 0"; FAILED=1; else echo "ok   broken deploy with a new compose file fails"; fi
 check "compose file restored by the rollback" "$(cmp -s "$T/docker-compose.yml" "$T/compose.before" && echo same || echo differs)" same
 check "runs v6 again" "$(ver)" v6
 check "the container's last lines are in the deploy log" "$(grep -c 'connecting with' "$T/log10" | sed 's/[1-9][0-9]*/yes/')" yes
-check "with the secret masked" "$(grep -c 's3cr3t-marker-4711' "$T/log10")" 0
+check "with the secret masked" "$(grep -c 's3cr3t-' "$T/log10")" 0
+check "and each line of a secret over several lines" "$(grep -c 'k3y-line-one' "$T/log10")" 0
 check "without the new configuration" "$(docker compose -f "$T/docker-compose.yml" exec -T web sh -c 'echo ${MARK:-none}')" none
 check "configurations kept (KEEP_RELEASES=2)" "$(ls "$T/release-config" | wc -l | tr -d ' ')" 2
 

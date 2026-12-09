@@ -101,7 +101,9 @@ load_images() {
   echo "${RELEASE}" >> "${RELEASES_FILE}"
 }
 
-# Host folders of services that run as their own user (compose "user:") belong to that user.
+# Host folders of services that run as their own user (compose "user:") are created for that user. Only a folder
+# that is new: one that exists keeps its owner and modes (a recursive chown and chmod 775 on every deploy walked
+# a database's whole data folder and opened files the service had made private). Named volumes are Docker's.
 create_volume_folders() {
   yq -r "
     .services
@@ -112,9 +114,11 @@ create_volume_folders() {
     | (\$svc.volumes[]? | split(\":\")[0]) + \" \" + \$ug
   " docker-compose.yml \
   | while read -r host ug; do
-    mkdir -p "$host"
-    chown -R "$ug" "$host"
-    chmod -R 775 "$host"
+    case "${host}" in /* | ./* | ../*) ;; *) continue ;; esac
+    [ ! -e "${host}" ] || continue
+    mkdir -p "${host}"
+    chown "${ug}" "${host}"
+    chmod 775 "${host}"
   done
 }
 
@@ -151,10 +155,32 @@ roll_back() {
 
 # ------------------------------------------------------------------------------------------------- start
 
-# Replaces every value of ${DEPLOY_ROOT}/.env (six characters or longer) in its input with ***.
+# Replaces every value of ${DEPLOY_ROOT}/.env (six characters or longer) in its input with ***. The module writes
+# the values in double quotes with \\ \" \$ \n \r escaped; a value over several lines is masked line by line.
 mask_secrets() {
-  awk '
-    NR == FNR { i = index($0, "="); v = substr($0, i + 1); if (i > 0 && length(v) >= 6) values[v] = 1; next }
+  awk -v env="${DEPLOY_ROOT}/.env" '
+    function remember(v) { if (length(v) >= 6) values[v] = 1 }
+    BEGIN {
+      while ((getline line < env) > 0) {
+        i = index(line, "=")
+        if (i == 0) continue
+        v = substr(line, i + 1)
+        if (v ~ /^".*"$/) {
+          quoted = substr(v, 2, length(v) - 2)
+          v = ""
+          for (j = 1; j <= length(quoted); j++) {
+            c = substr(quoted, j, 1)
+            if (c == "\\") {
+              j++
+              c = substr(quoted, j, 1)
+              if (c == "n" || c == "r") { remember(v); v = ""; continue }
+            }
+            v = v c
+          }
+        }
+        remember(v)
+      }
+    }
     {
       for (v in values) {
         out = ""
@@ -163,7 +189,7 @@ mask_secrets() {
       }
       print
     }
-  ' "$( [ -f "${DEPLOY_ROOT}/.env" ] && echo "${DEPLOY_ROOT}/.env" || echo /dev/null )" -
+  '
 }
 
 # Came up means: for ten seconds in a row every container is running (or ended with 0), none is unhealthy,

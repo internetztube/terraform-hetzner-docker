@@ -13,38 +13,6 @@ resource "null_resource" "docker_build" {
   }
 }
 
-# The proxy (only running with var.domains): its files are always written and uploaded to /root/proxy, the
-# COMPOSE_FILE line above decides whether compose uses them.
-resource "local_file" "proxy_compose" {
-  filename = "${path.module}/.proxy/docker-compose.yml"
-  content  = <<-EOT
-    services:
-      edge-proxy:
-        image: ${local.proxy_image}
-        restart: always
-        ports:
-          - "80:80"
-          - "443:443"
-          - "443:443/udp"
-        # The one container that faces the internet: a read-only file system, no privileges but binding its
-        # ports, and no way to gain any.
-        read_only: true
-        cap_drop: [ALL]
-        cap_add: [NET_BIND_SERVICE]
-        security_opt: ["no-new-privileges:true"]
-        tmpfs: [/config]
-        volumes:
-          - ./proxy:/etc/caddy:ro
-          - ./proxy-data:/data
-  EOT
-}
-
-resource "local_file" "proxy_caddyfile" {
-  filename = "${path.module}/.proxy/Caddyfile"
-  content  = local.caddyfile
-}
-
-
 resource "null_resource" "docker_upload" {
   triggers = {
     always_run = timestamp()
@@ -53,9 +21,8 @@ resource "null_resource" "docker_upload" {
   depends_on = [
     null_resource.server_ready,
     null_resource.docker_build,
-    local_file.proxy_compose,
-    local_file.proxy_caddyfile,
-    hcloud_volume_attachment.default
+    # (mounted, not just attached: a deploy that starts first writes into the folder underneath)
+    null_resource.volume_attachment
   ]
 
   connection {
@@ -152,10 +119,15 @@ resource "null_resource" "docker_upload" {
     destination = "/root/post-deploy.sh"
   }
 
-  # Upload the proxy's files.
+  # The proxy's files (only running with var.domains — the COMPOSE_FILE line in .env decides whether compose
+  # uses them). Straight from memory: files beside the module would be shared by every instance of it.
   provisioner "file" {
-    source      = "${path.module}/.proxy/"
-    destination = "/root/proxy"
+    content     = local.proxy_compose
+    destination = "/root/proxy/docker-compose.yml"
+  }
+  provisioner "file" {
+    content     = local.caddyfile
+    destination = "/root/proxy/Caddyfile"
   }
 
   # Upload all container-artifacts.
@@ -170,6 +142,10 @@ resource "null_resource" "docker_upload" {
       "set -eu",
       "chmod 644 /etc/systemd/system/docker-compose.service",
       "chmod 644 /etc/systemd/system/docker-restart-unhealthy.service /etc/systemd/system/docker-restart-unhealthy.timer",
+      # With a volume, Docker starts only once it is mounted. The mount is "nofail" so that the server itself
+      # always boots — without this, a boot where the volume came late or not at all started the containers
+      # on the empty folder underneath, on the server's own disk.
+      var.volume != null ? "mkdir -p /etc/systemd/system/docker.service.d && printf '[Unit]\\nRequiresMountsFor=/root/volume\\n' > /etc/systemd/system/docker.service.d/volume.conf" : "rm -f /etc/systemd/system/docker.service.d/volume.conf",
       "systemctl daemon-reload",
       "systemctl enable docker-compose",
       "chmod 644 /etc/systemd/system/docker-update-proxy.service /etc/systemd/system/docker-update-proxy.timer",

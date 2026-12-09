@@ -15,6 +15,7 @@ jobs:
       - run: terraform fmt -check
       - run: terraform init -backend=false -input=false
       - run: terraform validate
+      - run: shellcheck -S error scripts/*.sh tests/*.sh tests/server/*.sh
 
   # the deploy, rollback and rolling-start scripts against the runner's Docker engine
   deploy:
@@ -25,6 +26,23 @@ jobs:
       - run: sh tests/rolling.sh
       - run: sh tests/proxy-update.sh
       - run: sh tests/server-hardening.sh
+
+  # the module on a real server at Hetzner (a project that holds nothing else). Skips itself without the token
+  # (pull requests from forks). Whatever happens, the last step leaves the project empty or fails.
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    concurrency: hetzner-test-project # one at a time: the sweep deletes every test server it finds
+    env:
+      HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+      - run: bash tests/server/run.sh
+      - if: always() && env.HCLOUD_TOKEN != ''
+        run: bash tests/server/sweep.sh
 
   # the layer cache: in a folder, and in GitHub's own cache
   build-cache:
