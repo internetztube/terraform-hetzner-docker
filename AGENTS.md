@@ -10,8 +10,9 @@ machine that runs it, uploads them by SSH and starts them. It is a one-stop shop
 - **Everything stays in Terraform.** A deploy is `terraform apply`.
 - **Simple configuration.** A new feature is one optional variable with a safe default. Nothing an existing caller
   has to change.
-- **A CDN is optional.** `trusted_proxies`, `firewall_trusted_proxies_only` and `redirect_http` exist for a server
-  behind one (Cloudflare); nothing may depend on it.
+- **A CDN is optional.** `trusted_proxies` is the one setting for a server behind one (Cloudflare); nothing may
+  depend on it.
+- **Few inputs.** No switch for something nobody would turn off, no two inputs that only make sense together.
 - **The module is public** (Terraform registry): other people may use it. A new feature is optional with a safe
   default. A change that breaks an existing caller or changes what a deploy does goes into a new major version,
   with an entry in the README's "Upgrading" section — no compatibility shims in the code.

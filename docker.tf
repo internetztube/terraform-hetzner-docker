@@ -20,7 +20,7 @@ resource "local_file" "proxy_compose" {
   content  = <<-EOT
     services:
       edge-proxy:
-        image: ${var.proxy_image}
+        image: ${local.proxy_image}
         restart: always
         ports:
           - "80:80"
@@ -151,7 +151,7 @@ resource "null_resource" "docker_upload" {
       "chmod 644 /etc/systemd/system/docker-restart-unhealthy.service /etc/systemd/system/docker-restart-unhealthy.timer",
       "systemctl daemon-reload",
       "systemctl enable docker-compose",
-      "systemctl ${var.restart_unhealthy ? "enable" : "disable"} --now docker-restart-unhealthy.timer"
+      "systemctl enable --now docker-restart-unhealthy.timer"
     ]
   }
 
