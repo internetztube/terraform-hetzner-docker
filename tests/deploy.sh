@@ -127,7 +127,8 @@ i=0; until [ "$(docker inspect -f '{{.State.Health.Status}}' mt-unhealthy)" = "u
 started="$(docker inspect -f '{{.State.StartedAt}}' mt-unhealthy)"
 touch "$T/deploy-running"; sh "$MOD/scripts/docker-restart-unhealthy.sh" > /dev/null
 check "watchdog waits while a deploy runs" "$(docker inspect -f '{{.State.StartedAt}}' mt-unhealthy)" "$started"
-rm -f "$T/deploy-running"; sh "$MOD/scripts/docker-restart-unhealthy.sh" > /dev/null
+# a marker left behind by a deploy that was cut off (older than 30 minutes) does not switch the watchdog off
+touch -t 202001010000 "$T/deploy-running"; sh "$MOD/scripts/docker-restart-unhealthy.sh" > /dev/null
 [ "$(docker inspect -f '{{.State.StartedAt}}' mt-unhealthy)" != "$started" ] && echo "ok   watchdog restarted the unhealthy container" || { echo "FAIL watchdog did not restart it"; FAILED=1; }
 check "watchdog leaves healthy containers alone" "$(dbid)" "$db1"
 docker rm -f mt-unhealthy > /dev/null 2>&1 || true
