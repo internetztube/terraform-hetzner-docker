@@ -50,6 +50,15 @@ resource "null_resource" "host_dependency_basic" {
     hcloud_server.default
   ]
 
+  connection {
+    type        = "ssh"
+    user        = "root"
+    private_key = var.ssh_private_key
+    host        = hcloud_server.default.ipv4_address
+    host_key    = terraform_data.ssh_host_key.output
+    timeout     = "5m"
+  }
+
   provisioner "remote-exec" {
     inline = [
       <<EOF
@@ -66,15 +75,6 @@ resource "null_resource" "host_dependency_basic" {
   # Docker's log rotation.
   provisioner "remote-exec" {
     script = "${path.module}/scripts/server-hardening.sh"
-
-    connection {
-      type        = "ssh"
-      user        = "root"
-      private_key = var.ssh_private_key
-      host        = hcloud_server.default.ipv4_address
-      host_key    = terraform_data.ssh_host_key.output
-      timeout     = "5m"
-    }
   }
 }
 
