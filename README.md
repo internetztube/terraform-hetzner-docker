@@ -254,8 +254,7 @@ and build scripts against a local Docker engine.
 - **Crash loops end the wait early.** A container that has crashed five times in a row fails the deploy after a
   minute instead of after the whole `start_timeout`.
 - **Unhealthy containers are restarted.** Docker restarts a container that crashed, not one that runs and fails its
-  health check. A timer on the server checks every minute and restarts those (`restart_unhealthy = false` turns it
-  off). It only helps services that have a `healthcheck`.
+  health check. A timer on the server checks every minute and restarts those. It only helps services that have a `healthcheck`.
 
 ### Domains and HTTPS
 
@@ -276,22 +275,20 @@ That is the whole configuration. The module adds the proxy to the compose projec
 gets a certificate per domain from Let's Encrypt. The services need no `ports:` of their own — remove a `"80:…"`
 mapping, the proxy holds port 80.
 
-- **Behind Cloudflare** (proxied DNS): with the zone on "Flexible" the redirect to HTTPS loops. Add
-  `redirect_http = false` to the domain: it answers on HTTP and HTTPS, the certificate arrives in the background,
-  and the zone can move to "Full (strict)" at any time without a gap (Cloudflare's "Always Use HTTPS" does the
-  redirect for visitors).
-
-- **Plain HTTP** for a domain (TLS ends somewhere else): `{ service = "web", port = 8080, https = false }`.
 - **No gap on deploy**: a service behind the proxy is replaced by starting the new container beside the old one; the
   old one goes when the new one has settled. This needs a service that can run twice for a moment — no
   `container_name`, no host port — and applies when only its image changed.
-- **Behind a CDN or load balancer**, list its address ranges in `trusted_proxies`. Only from these the proxy believes
-  `X-Forwarded-For` / `X-Forwarded-Proto`, so the services see the visitor's address and scheme and not the CDN's.
-  For Cloudflare: `trusted_proxies = concat(data.cloudflare_ip_ranges.cf.ipv4_cidrs, data.cloudflare_ip_ranges.cf.ipv6_cidrs)`.
-  Leave it empty when visitors reach the server directly.
-- **Nobody past the CDN**: `firewall_trusted_proxies_only = true` opens 80/443 only to `trusted_proxies`. A request
-  to the server's address that does not come from the CDN gets no answer. Certificates are then validated through
-  the CDN. A firewall of your own that opens port 80 (`firewall_ids`) has to be narrowed as well.
+- **Behind a CDN or load balancer** (Cloudflare with proxied DNS), one more line:
+  `trusted_proxies = concat(data.cloudflare_ip_ranges.cf.ipv4_cidrs, data.cloudflare_ip_ranges.cf.ipv6_cidrs)`.
+  It does three things that belong together: ports 80/443 are open to these ranges only (nobody reaches the server
+  past the CDN), the proxy believes their `X-Forwarded-For` / `X-Forwarded-Proto` (the services see the visitor's
+  address and scheme), and plain HTTP is answered instead of redirected (a CDN that connects by HTTP — Cloudflare
+  "Flexible" — would loop; the certificate arrives in the background, so the zone can move to "Full (strict)" at
+  any time). A firewall of your own that opens port 80 (`firewall_ids`) has to be narrowed as well.
+- **The proxy updates itself.** It faces the internet, so it does not wait for a deploy: every night (around 03:00
+  server time) the server pulls `caddy:2` — the newest release of major version 2 — and, if a new one arrived,
+  recreates the proxy. That takes a second or two. A new version that does not stay up is replaced by the one that
+  ran before. `journalctl -u docker-update-proxy` shows what happened.
 - The proxy's service is called `edge-proxy`; its certificates live in `/root/proxy-data`.
 
 ### Steps after the start
@@ -358,12 +355,9 @@ server on purpose: `terraform apply -replace='module.<name>.hcloud_server.defaul
 | env_variables            | Extra environment variables passed to docker-compose           | list(object({name string, value string}))           | []      |    no    |
 | keep_releases            | Deploys kept on the server as images to roll back to           | number                                              | 5       |    no    |
 | start_timeout            | Seconds the containers get to come up; 0 disables the check    | number                                              | 300     |    no    |
-| restart_unhealthy        | Restart containers whose health check says unhealthy           | bool                                                | true    |    no    |
 | post_deploy_script       | Shell commands run on the server after the start               | string                                              | ""      |    no    |
-| firewall_trusted_proxies_only | Open 80/443 only to trusted_proxies                       | bool                                                | false   |    no    |
-| proxy_image              | Image of the built-in proxy, a fixed version                   | string                                              | caddy:2.11.9 | no  |
-| trusted_proxies          | CIDR ranges of a CDN / load balancer whose forwarded headers count | list(string)                                    | []      |    no    |
-| domains                  | Domain => service and port for the built-in HTTPS proxy        | map(object({service string, port number, https bool})) | {}   |    no    |
+| trusted_proxies          | CIDR ranges of a CDN / load balancer in front of the server       | list(string)                                    | []      |    no    |
+| domains                  | Domain => service and port for the built-in HTTPS proxy        | map(object({service string, port number}))          | {}      |    no    |
 
 ## Outputs
 
@@ -398,6 +392,6 @@ server on purpose: `terraform apply -replace='module.<name>.hcloud_server.defaul
 - **Only changed containers are recreated.** A deploy used to restart everything.
 - **The first apply on an existing server** runs the setup scripts again (a Docker package upgrade restarts the
   containers), reads the SSH host key, and records what runs as the release `initial`.
-- **Containers that fail their health check are restarted** every minute (`restart_unhealthy`, on by default).
+- **Containers that fail their health check are restarted** every minute.
 - **The AWS CLI is no longer installed** on new servers.
-- Everything else is opt-in: `domains`, `trusted_proxies`, `firewall_trusted_proxies_only`, `post_deploy_script`.
+- Everything else is opt-in: `domains`, `trusted_proxies`, `post_deploy_script`.

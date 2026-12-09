@@ -23,6 +23,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: sh tests/deploy.sh
       - run: sh tests/rolling.sh
+      - run: sh tests/proxy-update.sh
 
   # the layer cache: in a folder, and in GitHub's own cache
   build-cache:
