@@ -101,6 +101,20 @@ resource "null_resource" "docker_upload" {
     destination = "/etc/systemd/system/docker-restart-unhealthy.timer"
   }
 
+  # Upload the proxy's nightly update (script, service, timer).
+  provisioner "file" {
+    source      = "${path.module}/scripts/docker-update-proxy.sh"
+    destination = "/root/docker-update-proxy.sh"
+  }
+  provisioner "file" {
+    source      = "${path.module}/docker-update-proxy.service"
+    destination = "/etc/systemd/system/docker-update-proxy.service"
+  }
+  provisioner "file" {
+    source      = "${path.module}/docker-update-proxy.timer"
+    destination = "/etc/systemd/system/docker-update-proxy.timer"
+  }
+
   # Upload .env file. From memory, not from a file resource: its content would be in the state.
   provisioner "file" {
     content     = local.env_file
@@ -151,7 +165,9 @@ resource "null_resource" "docker_upload" {
       "chmod 644 /etc/systemd/system/docker-restart-unhealthy.service /etc/systemd/system/docker-restart-unhealthy.timer",
       "systemctl daemon-reload",
       "systemctl enable docker-compose",
-      "systemctl enable --now docker-restart-unhealthy.timer"
+      "chmod 644 /etc/systemd/system/docker-update-proxy.service /etc/systemd/system/docker-update-proxy.timer",
+      "systemctl enable --now docker-restart-unhealthy.timer",
+      "systemctl ${local.proxy_enabled ? "enable" : "disable"} --now docker-update-proxy.timer"
     ]
   }
 

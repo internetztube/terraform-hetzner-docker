@@ -1,0 +1,8 @@
+[Unit]
+Description=Update the built-in proxy's image
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /root/docker-update-proxy.sh

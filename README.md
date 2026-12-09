@@ -285,6 +285,10 @@ mapping, the proxy holds port 80.
   address and scheme), and plain HTTP is answered instead of redirected (a CDN that connects by HTTP — Cloudflare
   "Flexible" — would loop; the certificate arrives in the background, so the zone can move to "Full (strict)" at
   any time). A firewall of your own that opens port 80 (`firewall_ids`) has to be narrowed as well.
+- **The proxy updates itself.** It faces the internet, so it does not wait for a deploy: every night (around 03:00
+  server time) the server pulls `caddy:2` — the newest release of major version 2 — and, if a new one arrived,
+  recreates the proxy. That takes a second or two. A new version that does not stay up is replaced by the one that
+  ran before. `journalctl -u docker-update-proxy` shows what happened.
 - The proxy's service is called `edge-proxy`; its certificates live in `/root/proxy-data`.
 
 ### Steps after the start

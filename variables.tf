@@ -123,8 +123,8 @@ locals {
   proxy_enabled = length(var.domains) > 0
   behind_cdn    = length(var.trusted_proxies) > 0
   proxy_sources = local.behind_cdn ? var.trusted_proxies : ["0.0.0.0/0", "::/0"]
-  # a fixed version: a floating tag would give every server whatever was newest on its first deploy
-  proxy_image = "caddy:2.11.9"
+  # the newest release of major version 2: docker-update-proxy.sh pulls it every night (security fixes)
+  proxy_image = "caddy:2"
   # compose's .env on the server. Built from ephemeral values, so it exists only while Terraform runs
   env_file = join("\n", concat(
     [for env in var.env_variables : "${env.name}=${env.value}"],
