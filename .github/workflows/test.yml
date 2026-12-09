@@ -6,6 +6,9 @@ on:
     branches:
       - master
 
+permissions:
+  contents: read
+
 jobs:
   terraform:
     runs-on: ubuntu-latest
@@ -33,16 +36,23 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     concurrency: hetzner-test-project # one at a time: the sweep deletes every test server it finds
-    env:
-      HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN_TEST }} # its own name: never the token of a project that holds real servers
+    # The token is handed to the two steps that run this repository's own scripts, and to nothing else (no
+    # third-party action sees it). Pull requests from forks get no secrets at all — never change the trigger to
+    # pull_request_target, and never print the environment or switch on TF_LOG here: the logs are public.
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_wrapper: false
       - run: bash tests/server/run.sh
-      - if: always() && env.HCLOUD_TOKEN != ''
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN_TEST }} # its own name: never the token of a project that holds real servers
+      - if: always()
         run: bash tests/server/sweep.sh
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN_TEST }}
 
   # the layer cache: in a folder, and in GitHub's own cache
   build-cache:

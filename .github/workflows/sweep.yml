@@ -7,13 +7,17 @@ on:
     - cron: "17 3 * * *"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   sweep:
     runs-on: ubuntu-latest
     concurrency: hetzner-test-project
-    env:
-      HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN_TEST }} # its own name: never the token of a project that holds real servers
     steps:
       - uses: actions/checkout@v4
-      - if: env.HCLOUD_TOKEN != ''
-        run: bash tests/server/sweep.sh
+        with:
+          persist-credentials: false
+      - run: bash tests/server/sweep.sh
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN_TEST }}

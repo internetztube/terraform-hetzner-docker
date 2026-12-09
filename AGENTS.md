@@ -79,6 +79,8 @@ terraform fmt -check && terraform init -backend=false && terraform validate
   leave nothing behind: everything it makes is named `tf-docker-test-…`, `sweep.sh` deletes by that prefix after
   the run, before the next one and every night, and fails if something is left. Never give a test resource
   another name, and never switch on `create_final_snapshot` or `backups` there.
+- The repository is public and so are its logs. The token reaches only the steps that run `tests/server/*.sh`;
+  never print the environment, use `set -x` or `TF_LOG` there, or trigger the workflow with `pull_request_target`.
 - **Not covered anywhere**: Let's Encrypt (the test server has no domain), the firewall narrowed to a CDN, a
   floating IP. Say so when you report; do not write "tested" for those.
 - The projects (indies.at, radiomonitoring.at) pin the module to a commit (`?ref=<sha>`). After a merge here, their

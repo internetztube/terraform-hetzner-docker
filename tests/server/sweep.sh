@@ -7,6 +7,11 @@ set -euo pipefail
 PREFIX="tf-docker-test-"
 API="https://api.hetzner.cloud/v1"
 
+if [ -z "${HCLOUD_TOKEN:-}" ]; then
+  echo "No HCLOUD_TOKEN: nothing to sweep."
+  exit 0
+fi
+
 api() { curl -fsS -H "Authorization: Bearer ${HCLOUD_TOKEN}" "$@"; }
 # ids of one kind (servers, volumes, …) with the prefix; snapshots carry the server's name in a label
 ids() {
