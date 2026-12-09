@@ -80,7 +80,11 @@ if sh "$T/docker-load.sh" > "$T/log8" 2>&1; then echo "FAIL deploy with a failin
 check "rolled back to v4 after the post-deploy script failed" "$(ver)" v4
 printf '#!/bin/sh\nset -e\necho ok > "%s/post-deploy-ran"\n' "$T" > "$T/post-deploy.sh"
 sleep 1
+# a scheduled job is running (its image's health check never passes): the deploy does not wait for it
+docker compose -f "$T/docker-compose.yml" run -d --name mt-job once sleep 100000 > /dev/null 2>&1
 build v6 '["sleep","100000"]'; sh "$T/docker-load.sh" > "$T/log9" 2>&1; check "deploy 6 runs" "$(ver)" v6
+check "beside a running job" "$(docker inspect -f '{{.State.Status}} {{.State.Health.Status}}' mt-job)" "running unhealthy"
+docker rm -f mt-job > /dev/null 2>&1
 check "post-deploy script ran" "$(cat "$T/post-deploy-ran" 2>/dev/null)" ok
 check "no pull attempt for the loaded image" "$(grep -ci 'mtweb.*pull\|pull.*mtweb' "$T/log9" || true)" 0
 
@@ -139,6 +143,12 @@ touch "$T/deploy-running"; sh "$MOD/scripts/docker-restart-unhealthy.sh" > /dev/
 check "watchdog waits while a deploy runs" "$(docker inspect -f '{{.State.StartedAt}}' mt-unhealthy)" "$started"
 rm -f "$T/deploy-running"; sh "$MOD/scripts/docker-restart-unhealthy.sh" > /dev/null
 [ "$(docker inspect -f '{{.State.StartedAt}}' mt-unhealthy)" != "$started" ] && echo "ok   watchdog restarted the unhealthy container" || { echo "FAIL watchdog did not restart it"; FAILED=1; }
+docker run -d --name mt-job --label com.docker.compose.project=mt --label com.docker.compose.oneoff=True --health-cmd false --health-interval 1s --health-retries 1 busybox:1.36 sleep 100000 > /dev/null
+i=0; until [ "$(docker inspect -f '{{.State.Health.Status}}' mt-job)" = "unhealthy" ] || [ $i -ge 20 ]; do i=$((i + 1)); sleep 1; done
+started="$(docker inspect -f '{{.State.StartedAt}}' mt-job)"
+sh "$MOD/scripts/docker-restart-unhealthy.sh" > /dev/null
+check "watchdog leaves a scheduled job alone" "$(docker inspect -f '{{.State.StartedAt}}' mt-job)" "$started"
+docker rm -f mt-job > /dev/null 2>&1 || true
 check "watchdog leaves healthy containers alone" "$(dbid)" "$db1"
 docker rm -f mt-unhealthy > /dev/null 2>&1 || true
 

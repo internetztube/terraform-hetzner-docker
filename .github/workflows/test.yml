@@ -29,6 +29,7 @@ jobs:
       - run: sh tests/rolling.sh
       - run: sh tests/proxy-update.sh
       - run: sh tests/server-hardening.sh
+      - run: sh tests/ops.sh
 
   # the module on a real server at Hetzner (a project that holds nothing else). Skips itself without the token
   # (pull requests from forks). Whatever happens, the last step leaves the project empty or fails.
