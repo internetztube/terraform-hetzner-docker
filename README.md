@@ -256,6 +256,34 @@ and build scripts against a local Docker engine.
 - **Unhealthy containers are restarted.** Docker restarts a container that crashed, not one that runs and fails its
   health check. A timer on the server checks every minute and restarts those. It only helps services that have a `healthcheck`.
 
+### Security
+
+What the module sets up without being asked:
+
+- **Closed by default.** The module's firewall opens SSH (22) and ping, and 80/443 only when `domains` is set. A
+  `ports:` line in the compose file publishes a port on the server, but nothing reaches it from outside unless a
+  firewall of your own (`firewall_ids`) opens it.
+- **SSH with keys only.** Password and keyboard-interactive logins are switched off on the server. Terraform checks
+  the server's host key on every connection.
+- **Updates install themselves.** Ubuntu's security updates and Docker's engine daily; the built-in proxy every
+  night. An update that needs a reboot (a kernel) gets one at 04:00 server time — about a minute without the
+  site; the containers come back on their own. Docker's own updates do not stop the containers (`live-restore`).
+- **The proxy is locked down.** It is the one container that faces the internet: read-only file system, every
+  Linux capability dropped except binding its ports, no way to gain privileges.
+- **Secrets** are never in the state, in a plan file or on the runner's disk; on the server `.env` is readable by
+  root only, and failure output masks its values.
+- **Container logs rotate** (3 × 10 MB per container), so a chatty or attacked service cannot fill the disk.
+
+What stays with the project:
+
+- **Its own images.** A base image named in a Dockerfile is as new as the last deploy; an image named in the
+  compose file (a database) is never updated on its own. Deploy regularly, and move such tags deliberately.
+- **Who may reach SSH.** Port 22 is open to everyone because a CI runner has no fixed address. Keys only, so
+  that is a nuisance in the log, not a way in.
+- **Services see each other.** The proxy shares the compose network with the project's services. Give a database
+  no `ports:` and its own credentials.
+- **An existing `/etc/docker/daemon.json`** is left alone — the log rotation and `live-restore` are then yours to set.
+
 ### Domains and HTTPS
 
 One map turns on a built-in proxy (Caddy) that answers on ports 80 and 443 and sends each domain to a service of
@@ -380,6 +408,8 @@ server on purpose: `terraform apply -replace='module.<name>.hcloud_server.defaul
 
 2.0 changes how a deploy behaves. Read this before moving an existing server to it.
 
+- **The server reboots on its own** when a security update needs it, at 04:00 server time, and installs Docker
+  engine updates itself. Password logins over SSH are switched off.
 - **Terraform >= 1.10** and two more providers (`hashicorp/external`, `hashicorp/local`); `ssh-keyscan` where
   Terraform runs. With a committed `.terraform.lock.hcl`, run `terraform providers lock` once.
 - **`env_variables` and `ssh_private_key` are ephemeral.** They can no longer be used anywhere that ends in the

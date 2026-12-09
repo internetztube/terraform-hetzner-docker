@@ -26,6 +26,13 @@ resource "local_file" "proxy_compose" {
           - "80:80"
           - "443:443"
           - "443:443/udp"
+        # The one container that faces the internet: a read-only file system, no privileges but binding its
+        # ports, and no way to gain any.
+        read_only: true
+        cap_drop: [ALL]
+        cap_add: [NET_BIND_SERVICE]
+        security_opt: ["no-new-privileges:true"]
+        tmpfs: [/config]
         volumes:
           - ./proxy:/etc/caddy:ro
           - ./proxy-data:/data
