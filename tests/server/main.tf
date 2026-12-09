@@ -66,6 +66,13 @@ module "server" {
     { name = "SEVERAL_LINES", value = "first line\nsecond line" },
   ]
 
+  schedules = {
+    heartbeat = { service = "app", command = "date >> /data/heartbeat", schedule = "hourly" }
+    broken    = { service = "app", command = "exit 3", schedule = "*-*-* 04:00" }
+  }
+  # nobody listens there: an alert that cannot be delivered must not break a job or a deploy
+  alert_webhook = "http://127.0.0.1:9/nobody"
+
   # as behind a CDN: plain HTTP is answered, so the test reaches the app through the proxy without a certificate
   domains         = { "test.example" = { service = "app", port = 8080 } }
   trusted_proxies = ["0.0.0.0/0", "::/0"]

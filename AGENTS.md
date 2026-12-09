@@ -34,6 +34,8 @@ machine that runs it, uploads them by SSH and starts them. It is a one-stop shop
 | `scripts/docker-build.sh` | runs locally: builds every folder in `containers_folder`, saves `<name>.tar` |
 | `scripts/docker-load.sh` | runs on the server: load, release tag, rolling start, settle check, post-deploy, rollback |
 | `scripts/docker-rollback.sh` | runs on the server: back to an earlier release (images + configuration) |
+| `scripts/alert.sh` | runs on the server: one line to `alert_webhook`; called by the deploy, the watchdog, the proxy update and failed jobs |
+| `scripts/docker-schedule.sh` | runs on the server: turns `schedules` into systemd timers, and runs one job (`compose run --rm`) |
 | `tests/*.sh` | the three scripts against a real Docker engine; CI runs them (`.github/workflows/test.yml`) |
 
 ## How a deploy works
@@ -57,6 +59,8 @@ Every rule here was paid for with a failed production deploy:
 - Compose's own `--wait` is useless: it reports a crash loop under `restart: always` as started.
 - A container that **ended with 0** is fine — a one-off migration, and also a worker that does its batch, exits and is
   started again by `restart: always`. Restart counts say nothing.
+- **Containers of scheduled jobs (`compose run`, label `oneoff=True`) are not looked at**, by the settle check or
+  the watchdog: a job may end while a deploy waits, and one built from a web image never passes its health check.
 - A finished one-off's **health status is ignored**: built from a web image, it inherits a check it can never pass.
 - A *running* container that is unhealthy fails the deploy. A worker built from a web image needs
   `healthcheck: { disable: true }` in the project's compose file.

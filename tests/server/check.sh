@@ -24,6 +24,13 @@ check "docker waits for the volume" "$(remote 'systemctl show docker -p Requires
 
 check "watchdog timer" "$(remote 'systemctl is-active docker-restart-unhealthy.timer')" active
 check "proxy update timer" "$(remote 'systemctl is-active docker-update-proxy.timer')" active
+# scheduled jobs: the timers are there, a job runs in its own container and writes to the service's volume
+check "schedule timer" "$(remote 'systemctl is-active schedule-heartbeat.timer')" active
+remote 'rm -f /root/volume/app/heartbeat; systemctl start schedule-heartbeat.service'
+check "a scheduled job ran" "$(remote 'wc -l < /root/volume/app/heartbeat')" 1
+check "a failing job fails" "$(remote 'systemctl start schedule-broken.service 2> /dev/null; systemctl show schedule-broken.service -p ExecMainStatus')" "ExecMainStatus=3"
+check "no job container is left behind" "$(remote 'docker ps -aq --filter label=com.docker.compose.oneoff=True | wc -l')" 0
+check "the webhook is readable by root only" "$(remote 'stat -c %a /root/alert-webhook')" 600
 check "compose service starts at boot" "$(remote 'systemctl is-enabled docker-compose')" enabled
 check "sshd refuses passwords" "$(remote 'sshd -T | grep -i "^passwordauthentication"')" "passwordauthentication no"
 check "releases on the server" "$(remote 'wc -l < /root/releases')" "${VERSION#v}"

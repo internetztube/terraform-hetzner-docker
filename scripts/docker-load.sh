@@ -36,6 +36,16 @@ export COMPOSE_PROGRESS=plain COMPOSE_ANSI=never
 touch "${DEPLOY_ROOT}/deploy-running"
 trap 'rm -f "${DEPLOY_ROOT}/deploy-running"' EXIT
 
+# tells var.alert_webhook (the pipeline that ran the deploy sees the failure anyway; whoever is on call may not)
+alert() { [ ! -f "${DEPLOY_ROOT}/alert.sh" ] || sh "${DEPLOY_ROOT}/alert.sh" "$1" || true; }
+
+# The project's containers without those of scheduled jobs ("compose run"): a job that ends while the deploy
+# waits would be a container that vanished, and one built from a web image never passes its health check.
+service_containers() {
+  jobs="$(docker ps -aq --no-trunc --filter label=com.docker.compose.oneoff=True)"
+  docker compose ps -aq | grep -vxF "${jobs:-none}" || true
+}
+
 # ---------------------------------------------------------------------------------------------- releases
 
 # Removes a release: its image tags, its configuration, its line in the list.
@@ -88,6 +98,7 @@ make_room() {
   if [ "$(free_kb)" -lt "${need_kb}" ]; then
     echo "Not enough disk space for this deploy. Nothing was changed. What takes the space:"
     docker system df || true
+    alert "a deploy stopped before it changed anything: not enough disk space"
     exit 1
   fi
 }
@@ -149,7 +160,14 @@ roll_back() {
   forget_release "${RELEASE}"
   if [ -n "${previous}" ]; then
     echo "Rolling back to ${previous}"
-    DEPLOY_ROOT="${DEPLOY_ROOT}" sh "${DEPLOY_ROOT}/docker-rollback.sh" "${previous}" || echo "Rollback failed!"
+    if DEPLOY_ROOT="${DEPLOY_ROOT}" sh "${DEPLOY_ROOT}/docker-rollback.sh" "${previous}"; then
+      alert "the deploy ${RELEASE} did not come up, release ${previous} is running again"
+    else
+      echo "Rollback failed!"
+      alert "the deploy ${RELEASE} did not come up, and the rollback to ${previous} failed"
+    fi
+  else
+    alert "the first deploy (${RELEASE}) did not come up"
   fi
 }
 
@@ -288,7 +306,7 @@ start_release() {
   # keeps running. No "pull": it moved floating tags (mysql:9) to whatever was newest that day; "up" fetches
   # an image that is missing, and nothing else.
   docker compose up -d --remove-orphans || return 1
-  containers_settled $(docker compose ps -aq) || return 1
+  containers_settled $(service_containers) || return 1
 
   # the proxy reads its Caddyfile once: tell it about changed domains (a reload keeps connections open)
   if [ -n "$(docker compose ps -q edge-proxy 2>/dev/null || true)" ]; then

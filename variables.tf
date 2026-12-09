@@ -107,6 +107,29 @@ variable "post_deploy_script" {
   default     = ""
 }
 
+variable "alert_webhook" {
+  description = "Webhook URL that is told when something went wrong on the server: a deploy that was rolled back, a container restarted for failing its health check, a failed scheduled job, a disk over 90%, a waiting reboot. Gets a POST with {\"text\": \"…\"} (Slack, Mattermost, Google Chat; Discord with /slack at the end of the URL). Empty = nobody is told"
+  type        = string
+  default     = ""
+  sensitive   = true
+  ephemeral   = true # whoever has the URL can post: uploaded straight to the server, never in the state
+}
+
+variable "schedules" {
+  description = "Commands that run at set times, each in a new container of a compose service: name => service, command (run by the image's sh) and schedule (a systemd calendar time: \"hourly\", \"*:0/15\", \"*-*-* 03:00\")"
+  type = map(object({
+    service  = string
+    command  = string
+    schedule = string
+  }))
+  default = {}
+
+  validation {
+    condition     = alltrue([for name in keys(var.schedules) : can(regex("^[a-z0-9][a-z0-9-]*$", name))])
+    error_message = "A name in schedules may only consist of lowercase letters, digits and hyphens."
+  }
+}
+
 variable "domains" {
   description = "Domains the built-in HTTPS proxy serves: domain => the compose service and port that answer it. Empty = no proxy"
   type = map(object({

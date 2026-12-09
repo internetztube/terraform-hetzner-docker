@@ -10,6 +10,8 @@ server creation, optional volume and floating IP attachment, and uploads contain
 - A changed service behind the proxy is replaced without a gap
 - Releases on the server: automatic rollback when a deploy does not come up, manual rollback to any kept release
 - Steps after the start (migrations) that roll the deploy back when they fail (`post_deploy_script`)
+- Scheduled jobs in a container of your own service (`schedules`)
+- Alerts to a chat webhook when a deploy rolled back, a container was restarted, a disk fills up (`alert_webhook`)
 - Secrets never reach the Terraform state
 - Layer cache between CI runs
 - Volume, floating IP, backups, final snapshot on destroy
@@ -261,6 +263,48 @@ Hetzner (deploy, reboot, second deploy) and deletes everything it made afterward
 - **Unhealthy containers are restarted.** Docker restarts a container that crashed, not one that runs and fails its
   health check. A timer on the server checks every minute and restarts those. It only helps services that have a `healthcheck`.
 
+### Alerts
+
+A server that runs on its own should say when something went wrong. With `alert_webhook` it posts one line to a
+chat channel:
+
+- a deploy did not come up and was rolled back (or the rollback failed)
+- a container failed its health check and was restarted
+- a scheduled job failed
+- a disk is more than 90% full
+- a security update is waiting for a reboot
+- the proxy's nightly update did not stay up
+
+```hcl
+alert_webhook = var.slack_webhook_url
+```
+
+The request is a POST with `{"text": "<server name>: what happened"}`. Slack, Mattermost and Google Chat take that
+as it is; Discord does with `/slack` at the end of its webhook URL. The same message is sent once a day at most.
+The URL is ephemeral like the other secrets: on the server (`/root/alert-webhook`, root only), never in the state.
+
+### Scheduled jobs
+
+Commands that run at set times, each in a new container of one of your compose services — with the service's image,
+environment, volumes and network, beside the one that runs:
+
+```hcl
+schedules = {
+  import  = { service = "web", command = "php craft instagram/import", schedule = "hourly" }
+  cleanup = { service = "web", command = "php craft gc && php craft clear-caches/all", schedule = "*-*-* 03:30" }
+}
+```
+
+`schedule` is a [systemd calendar time](https://www.freedesktop.org/software/systemd/man/systemd.time.html#Calendar%20Events)
+in the server's time zone (UTC): `hourly`, `daily`, `*:0/15` (every 15 minutes), `Mon *-*-* 06:00`. A time systemd
+does not understand stops the deploy before it changed anything. The command runs through the image's `sh`.
+
+- Output: `journalctl -u schedule-import`. What is planned next: `systemctl list-timers 'schedule-*'`.
+- By hand: `ssh root@server systemctl start schedule-import`.
+- A job never runs twice at once, and none starts while a deploy runs.
+- A failed job is reported to `alert_webhook`.
+- A job taken out of `schedules` is removed from the server with the next deploy.
+
 ### Security
 
 What the module sets up without being asked:
@@ -391,6 +435,8 @@ server on purpose: `terraform apply -replace='module.<name>.hcloud_server.defaul
 | post_deploy_script       | Shell commands run on the server after the start               | string                                              | ""      |    no    |
 | trusted_proxies          | CIDR ranges of a CDN / load balancer in front of the server       | list(string)                                    | []      |    no    |
 | domains                  | Domain => service and port for the built-in HTTPS proxy        | map(object({service string, port number}))          | {}      |    no    |
+| alert_webhook            | Webhook URL told when something went wrong on the server       | string                                              | ""      |    no    |
+| schedules                | Name => service, command and schedule (systemd calendar time)  | map(object({service string, command string, schedule string})) | {} |    no    |
 
 ## Outputs
 

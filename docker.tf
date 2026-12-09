@@ -90,6 +90,24 @@ resource "null_resource" "docker_upload" {
     destination = "/etc/systemd/system/docker-update-proxy.timer"
   }
 
+  # Alerts (var.alert_webhook) and scheduled jobs (var.schedules).
+  provisioner "file" {
+    source      = "${path.module}/scripts/alert.sh"
+    destination = "/root/alert.sh"
+  }
+  provisioner "file" {
+    content     = "${var.alert_webhook}\n"
+    destination = "/root/alert-webhook"
+  }
+  provisioner "file" {
+    source      = "${path.module}/scripts/docker-schedule.sh"
+    destination = "/root/docker-schedule.sh"
+  }
+  provisioner "file" {
+    content     = jsonencode(var.schedules)
+    destination = "/root/schedules.json"
+  }
+
   # Upload .env file. From memory, not from a file resource: its content would be in the state.
   provisioner "file" {
     content     = local.env_file
@@ -107,7 +125,7 @@ resource "null_resource" "docker_upload" {
   provisioner "remote-exec" {
     inline = [
       "set -eu",
-      "chmod 600 /root/.env",
+      "chmod 600 /root/.env /root/alert-webhook",
       "rm -rf /root/container-artifacts",
       "mkdir -p /root/container-artifacts /root/proxy"
     ]
@@ -151,7 +169,8 @@ resource "null_resource" "docker_upload" {
       "systemctl enable docker-compose",
       "chmod 644 /etc/systemd/system/docker-update-proxy.service /etc/systemd/system/docker-update-proxy.timer",
       "systemctl enable --now docker-restart-unhealthy.timer",
-      "systemctl ${local.proxy_enabled ? "enable" : "disable"} --now docker-update-proxy.timer"
+      "systemctl ${local.proxy_enabled ? "enable" : "disable"} --now docker-update-proxy.timer",
+      "sh /root/docker-schedule.sh"
     ]
   }
 
