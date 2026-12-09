@@ -17,6 +17,8 @@ ids() {
   fi
 }
 
+api "${API}/servers?per_page=1" > /dev/null || { echo "Hetzner does not accept HCLOUD_TOKEN."; exit 1; }
+
 # servers first: a volume, a firewall or an address in use cannot be deleted. A few rounds, because Hetzner
 # needs a moment between "server deleted" and "volume free".
 # (a server's own addresses go with it)

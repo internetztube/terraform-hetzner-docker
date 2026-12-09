@@ -75,7 +75,7 @@ terraform fmt -check && terraform init -backend=false && terraform validate
 - The tests need a running Docker engine and take a few minutes. Run the one that covers what you changed.
 - A change to `docker-load.sh` gets a case in `tests/deploy.sh` — put the awkward container into its compose file.
 - `tests/server/run.sh` is the only test of the path through Terraform, the setup scripts, systemd and the
-  volume. In CI it runs where the secret `HCLOUD_TOKEN` is (a Hetzner project that holds nothing else). It must
+  volume. In CI it runs where the secret `HCLOUD_TOKEN_TEST` is (a Hetzner project that holds nothing else). It must
   leave nothing behind: everything it makes is named `tf-docker-test-…`, `sweep.sh` deletes by that prefix after
   the run, before the next one and every night, and fails if something is left. Never give a test resource
   another name, and never switch on `create_final_snapshot` or `backups` there.

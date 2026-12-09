@@ -249,7 +249,7 @@ is afterwards. To update one, change its tag.
 `sh tests/deploy.sh`, `sh tests/rolling.sh` and `sh tests/build-cache.sh` (also in CI, `.github/workflows/test.yml`) run the deploy, rollback, rolling start
 and build scripts against a local Docker engine. `tests/server/run.sh` runs the whole module on a real server at
 Hetzner (deploy, reboot, second deploy) and deletes everything it made afterwards; in CI it needs the secret
-`HCLOUD_TOKEN` of a project that holds nothing else.
+`HCLOUD_TOKEN_TEST`: the token of a Hetzner project that holds nothing else.
 
 ### Guards
 

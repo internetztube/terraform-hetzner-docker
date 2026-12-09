@@ -17,6 +17,9 @@ TF_VAR_ssh_public_key="$(cat "${KEY}.pub")"
 TF_VAR_ssh_private_key="$(cat "${KEY}")"
 export TF_VAR_name TF_VAR_ssh_public_key TF_VAR_ssh_private_key TF_IN_AUTOMATION=1
 
+terraform init -input=false
+bash sweep.sh # what a run that was killed left behind (and: is the token good? before anything is made)
+
 cleanup() {
   code=$?
   trap - EXIT INT TERM
@@ -28,13 +31,11 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-bash sweep.sh # what a run that was killed left behind
 
 remote() { ssh -i "${KEY}" -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=10 "root@${IP}" "$@"; }
 answers() { [ "$(curl -s -m 5 -H 'Host: test.example' "http://${IP}/" || true)" = "$1" ]; }
 
 echo "== first deploy"
-terraform init -input=false
 terraform apply -auto-approve -input=false
 IP="$(terraform output -raw ip)"
 bash check.sh "${IP}" "${KEY}" v1
