@@ -43,7 +43,7 @@ resource "hcloud_server" "default" {
 # With remote scripts, we're more flexible.
 resource "null_resource" "host_dependency_basic" {
   triggers = {
-    last_update = "2026-12-08"
+    last_update = "2026-12-09"
   }
 
   depends_on = [
@@ -60,6 +60,12 @@ resource "null_resource" "host_dependency_basic" {
         apt-get install -y ca-certificates unattended-upgrades curl gnupg unzip yq htop jq
       EOF
     ]
+  }
+
+  # SSH with keys only, automatic security updates (Ubuntu and Docker) with a reboot when one is needed,
+  # Docker's log rotation.
+  provisioner "remote-exec" {
+    script = "${path.module}/scripts/server-hardening.sh"
 
     connection {
       type        = "ssh"

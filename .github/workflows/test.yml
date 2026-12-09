@@ -24,6 +24,7 @@ jobs:
       - run: sh tests/deploy.sh
       - run: sh tests/rolling.sh
       - run: sh tests/proxy-update.sh
+      - run: sh tests/server-hardening.sh
 
   # the layer cache: in a folder, and in GitHub's own cache
   build-cache:

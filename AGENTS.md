@@ -14,6 +14,8 @@ machine that runs it, uploads them by SSH and starts them. It is a one-stop shop
   depend on it.
 - **What the module brings updates itself.** The proxy is the module's own software on the internet: it follows
   `caddy:2` nightly (`docker-update-proxy.sh`). The project's images are the project's business — no pull on deploy.
+- **Secure without being asked.** Closed firewall, SSH keys only, automatic updates (a reboot is never automatic: the deploy says when one is waiting), a locked-down
+  proxy, no secret in state or logs — all on by default, none of it a switch. Details: README "Security".
 - **Few inputs.** No switch for something nobody would turn off, no two inputs that only make sense together.
 - **The module is public** (Terraform registry): other people may use it. A new feature is optional with a safe
   default. A change that breaks an existing caller or changes what a deploy does goes into a new major version,
