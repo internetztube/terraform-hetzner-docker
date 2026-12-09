@@ -16,6 +16,8 @@ services:
   web:
     image: mtroll:latest
     restart: always
+    environment:
+      AWKWARD: 'a "quote" and a back\slash' # in compose's JSON: \" and \\ (the server's sh echo ate them)
   proxy:
     image: caddy:2
     restart: always

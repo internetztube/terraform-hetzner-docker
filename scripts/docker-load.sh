@@ -249,9 +249,11 @@ roll_service() { # service
   old="$(docker compose ps -q "$1" 2>/dev/null || true)"
   [ "$(echo "${old}" | grep -c .)" = "1" ] || return 0
   config="$(docker compose config --format json)"
-  image="$(echo "${config}" | jq -r --arg s "$1" '.services[$s].image // empty')"
+  # (printf, not echo: the server's sh turns the backslashes of the JSON — a quote or a backslash in a secret —
+  # into something jq cannot read, and the service was then replaced in place, with a gap)
+  image="$(printf '%s\n' "${config}" | jq -r --arg s "$1" '.services[$s].image // empty')"
   [ -n "${image}" ] || return 0
-  for dependency in $(echo "${config}" | jq -r --arg s "$1" '.services[$s].depends_on // {} | keys[]'); do
+  for dependency in $(printf '%s\n' "${config}" | jq -r --arg s "$1" '.services[$s].depends_on // {} | keys[]'); do
     [ -n "$(docker compose ps -q "${dependency}" 2>/dev/null || true)" ] || return 0
   done
   want="$(docker image inspect -f '{{.Id}}' "${image}" 2>/dev/null || true)"

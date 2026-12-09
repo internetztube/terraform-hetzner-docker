@@ -38,8 +38,7 @@ answers() { [ "$(curl -s -m 5 -H 'Host: test.example' "http://${IP}/" || true)" 
 echo "== first deploy"
 if ! terraform apply -auto-approve -input=false; then
   # what the module pinned, and what the server answers with now
-  IP="$(terraform state show hcloud_server.default 2>/dev/null | awk '$1 == "ipv4_address" { gsub(/"/, "", $3); print $3 }' || true)"
-  IP="${IP:-$(terraform state show module.server.hcloud_server.default | awk '$1 == "ipv4_address" { gsub(/"/, "", $3); print $3 }')}"
+  IP="$(terraform state show module.server.hcloud_server.default | awk '$1 == "ipv4_address" { gsub(/"/, "", $3); print $3 }')"
   echo "== pinned host key"; terraform state show module.server.terraform_data.ssh_host_key | grep -E "input|output" || true
   echo "== the server's host keys now"; ssh-keyscan -T 5 "${IP}" 2>/dev/null | cut -c1-90 || true
   remote 'cloud-init status --long; ls -la --time-style=full-iso /etc/ssh/ssh_host_*.pub; uptime -s; journalctl -u ssh -u ssh.socket -u cloud-init --no-pager | tail -40' || true
