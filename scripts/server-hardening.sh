@@ -14,14 +14,13 @@ chmod 600 /etc/ssh/sshd_config.d/00-keys-only.conf
 sshd -t
 
 # Security updates install themselves — Ubuntu's and Docker's (Docker's repository is not in Ubuntu's default
-# list, so the engine would never be updated) — and a kernel or library update that needs a reboot gets one
-# at 04:00. The containers come back on their own (restart policy, docker-compose.service).
+# list, so the engine would never be updated). Never a reboot on its own: when an update needs one (a kernel),
+# every deploy says so (docker-load.sh) and the owner picks the moment.
 cat > /etc/apt/apt.conf.d/52unattended-upgrades-module <<'CONF'
 APT::Periodic::Update-Package-Lists "1";
 APT::Periodic::Unattended-Upgrade "1";
 Unattended-Upgrade::Origins-Pattern { "origin=Docker"; };
-Unattended-Upgrade::Automatic-Reboot "true";
-Unattended-Upgrade::Automatic-Reboot-Time "04:00";
+Unattended-Upgrade::Automatic-Reboot "false";
 CONF
 
 # Docker: containers keep running while the engine restarts (its own updates), and their logs rotate — an

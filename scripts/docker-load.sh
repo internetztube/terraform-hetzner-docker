@@ -296,6 +296,11 @@ if start_release; then
   save_release
   drop_old_releases
   echo "Release ${RELEASE} is running."
+  # updates install themselves, a reboot is never automatic: say when one is waiting
+  if [ -f /var/run/reboot-required ]; then
+    echo ""
+    echo "NOTE: a security update on this server needs a reboot to take effect (ssh root@<server> reboot)."
+  fi
 else
   roll_back
   exit 1

@@ -266,8 +266,8 @@ What the module sets up without being asked:
 - **SSH with keys only.** Password and keyboard-interactive logins are switched off on the server. Terraform checks
   the server's host key on every connection.
 - **Updates install themselves.** Ubuntu's security updates and Docker's engine daily; the built-in proxy every
-  night. An update that needs a reboot (a kernel) gets one at 04:00 server time — about a minute without the
-  site; the containers come back on their own. Docker's own updates do not stop the containers (`live-restore`).
+  night. Docker's own updates do not stop the containers (`live-restore`). The server never reboots on its own:
+  when an update needs a reboot (a kernel), every deploy ends with a note saying so, and you pick the moment.
 - **The proxy is locked down.** It is the one container that faces the internet: read-only file system, every
   Linux capability dropped except binding its ports, no way to gain privileges.
 - **Secrets** are never in the state, in a plan file or on the runner's disk; on the server `.env` is readable by
@@ -408,8 +408,8 @@ server on purpose: `terraform apply -replace='module.<name>.hcloud_server.defaul
 
 2.0 changes how a deploy behaves. Read this before moving an existing server to it.
 
-- **The server reboots on its own** when a security update needs it, at 04:00 server time, and installs Docker
-  engine updates itself. Password logins over SSH are switched off.
+- **The server installs Docker engine updates itself** (the containers keep running), and password logins over
+  SSH are switched off.
 - **Terraform >= 1.10** and two more providers (`hashicorp/external`, `hashicorp/local`); `ssh-keyscan` where
   Terraform runs. With a committed `.terraform.lock.hcl`, run `terraform providers lock` once.
 - **`env_variables` and `ssh_private_key` are ephemeral.** They can no longer be used anywhere that ends in the

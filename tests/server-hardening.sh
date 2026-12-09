@@ -16,7 +16,7 @@ docker run --rm -v "$MOD/scripts/server-hardening.sh:/hardening.sh:ro" ubuntu:24
   check "updates run daily" "$(apt-config dump | grep -c "APT::Periodic::Unattended-Upgrade \"1\"")" 1
   check "Docker packages are updated too" "$(apt-config dump | grep -c "Origins-Pattern:: \"origin=Docker\"")" 1
   check "Ubuntu security is still in the list" "$(apt-config dump | grep -c "Allowed-Origins:: .*codename}-security\"")" 1
-  check "reboots when an update needs it" "$(apt-config dump | grep -c "Automatic-Reboot \"true\"")" 1
+  check "never reboots on its own" "$(apt-config dump | grep -c "Automatic-Reboot \"false\"")" 1
   check "unattended-upgrades accepts the configuration" "$(unattended-upgrade --dry-run > /dev/null 2>&1; echo $?)" 0
   check "docker settings are valid JSON with live-restore" "$(python3 -c "import json; print(json.load(open(\"/etc/docker/daemon.json\"))[\"live-restore\"])")" True
   [ "$FAILED" = "0" ] && echo "ALL OK" || exit 1
