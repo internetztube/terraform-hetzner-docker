@@ -15,3 +15,7 @@ override.tf.json
 .terraform.tfstate.lock.info
 .terraformrc
 terraform.rc
+
+# tests/server
+tests/server/container-artifacts
+.terraform.lock.hcl

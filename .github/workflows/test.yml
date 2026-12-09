@@ -6,6 +6,9 @@ on:
     branches:
       - master
 
+permissions:
+  contents: read
+
 jobs:
   terraform:
     runs-on: ubuntu-latest
@@ -15,6 +18,7 @@ jobs:
       - run: terraform fmt -check
       - run: terraform init -backend=false -input=false
       - run: terraform validate
+      - run: shellcheck -S error scripts/*.sh tests/*.sh tests/server/*.sh
 
   # the deploy, rollback and rolling-start scripts against the runner's Docker engine
   deploy:
@@ -25,6 +29,31 @@ jobs:
       - run: sh tests/rolling.sh
       - run: sh tests/proxy-update.sh
       - run: sh tests/server-hardening.sh
+      - run: sh tests/ops.sh
+
+  # the module on a real server at Hetzner (a project that holds nothing else). Skips itself without the token
+  # (pull requests from forks). Whatever happens, the last step leaves the project empty or fails.
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    concurrency: hetzner-test-project # one at a time: the sweep deletes every test server it finds
+    # The token is handed to the two steps that run this repository's own scripts, and to nothing else (no
+    # third-party action sees it). Pull requests from forks get no secrets at all — never change the trigger to
+    # pull_request_target, and never print the environment or switch on TF_LOG here: the logs are public.
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+      - run: bash tests/server/run.sh
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN_TEST }} # its own name: never the token of a project that holds real servers
+      - if: always()
+        run: bash tests/server/sweep.sh
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN_TEST }}
 
   # the layer cache: in a folder, and in GitHub's own cache
   build-cache:

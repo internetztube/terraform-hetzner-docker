@@ -30,5 +30,6 @@ else
   echo "The new proxy image does not stay up. Going back to the one before."
   docker tag "${before}" "${image}"
   up || echo "The proxy does not come up with the old image either!"
+  [ ! -f "${DEPLOY_ROOT}/alert.sh" ] || sh "${DEPLOY_ROOT}/alert.sh" "the proxy's nightly update did not stay up (journalctl -u docker-update-proxy)" || true
   exit 1
 fi

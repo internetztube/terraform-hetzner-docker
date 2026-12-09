@@ -26,12 +26,12 @@ if [ "${CREATE_FINAL_SNAPSHOT}" = "true" ]; then
       "https://api.hetzner.cloud/v1/servers/${SERVER_ID}/actions/create_image"
   )"
 
-  ACTION_ID="$(echo "${RESPONSE}" | jq -r '.action.id // empty')"
-  STATUS="$(echo "${RESPONSE}" | jq -r '.action.status // empty')"
+  ACTION_ID="$(printf '%s\n' "${RESPONSE}" | jq -r '.action.id // empty')"
+  STATUS="$(printf '%s\n' "${RESPONSE}" | jq -r '.action.status // empty')"
 
   if [ -z "${ACTION_ID}" ]; then
     echo "Creating Final Snapshot failed!"
-    echo "${RESPONSE}" | jq -r '.error.message // .'
+    printf '%s\n' "${RESPONSE}" | jq -r '.error.message // .'
     exit 1
   fi
 

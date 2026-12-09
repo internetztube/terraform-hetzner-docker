@@ -50,6 +50,15 @@ resource "null_resource" "host_dependency_basic" {
     hcloud_server.default
   ]
 
+  connection {
+    type        = "ssh"
+    user        = "root"
+    private_key = var.ssh_private_key
+    host        = hcloud_server.default.ipv4_address
+    host_key    = terraform_data.ssh_host_key.output
+    timeout     = "5m"
+  }
+
   provisioner "remote-exec" {
     inline = [
       <<EOF
@@ -66,15 +75,6 @@ resource "null_resource" "host_dependency_basic" {
   # Docker's log rotation.
   provisioner "remote-exec" {
     script = "${path.module}/scripts/server-hardening.sh"
-
-    connection {
-      type        = "ssh"
-      user        = "root"
-      private_key = var.ssh_private_key
-      host        = hcloud_server.default.ipv4_address
-      host_key    = terraform_data.ssh_host_key.output
-      timeout     = "5m"
-    }
   }
 }
 
@@ -139,7 +139,30 @@ resource "null_resource" "server_ready" {
 # The server's SSH host key. Read once, right after the server exists (first contact is trusted — the address comes
 # straight from Hetzner's API), kept in the state, and from then on every connection verifies it: a server that
 # answers with another key is refused. A replaced server gets a new reading.
+#
+# A new server writes its host keys during its first boot, and sshd can answer before the last one is there: a key
+# read in that moment is not the one the server ends up with ("knownhosts: key mismatch" on every connection after
+# it — seen on a real server). So the first contact is a login that waits until the first boot is over, and the
+# key is read after it. That one connection is not verified; it sends nothing but the command below.
+resource "terraform_data" "first_boot" {
+  triggers_replace = hcloud_server.default.id
+
+  provisioner "remote-exec" {
+    inline = ["timeout 300 cloud-init status --wait > /dev/null 2>&1 || true"]
+
+    connection {
+      type        = "ssh"
+      user        = "root"
+      private_key = var.ssh_private_key
+      host        = hcloud_server.default.ipv4_address
+      timeout     = "5m"
+    }
+  }
+}
+
 data "external" "ssh_host_key" {
+  depends_on = [terraform_data.first_boot]
+
   program = ["sh", "${path.module}/scripts/ssh-host-key.sh"]
   query = {
     host = hcloud_server.default.ipv4_address

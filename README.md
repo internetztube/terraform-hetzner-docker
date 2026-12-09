@@ -10,6 +10,8 @@ server creation, optional volume and floating IP attachment, and uploads contain
 - A changed service behind the proxy is replaced without a gap
 - Releases on the server: automatic rollback when a deploy does not come up, manual rollback to any kept release
 - Steps after the start (migrations) that roll the deploy back when they fail (`post_deploy_script`)
+- Scheduled jobs in a container of your own service (`schedules`)
+- Alerts to a chat webhook when a deploy rolled back, a container was restarted, a disk fills up (`alert_webhook`)
 - Secrets never reach the Terraform state
 - Layer cache between CI runs
 - Volume, floating IP, backups, final snapshot on destroy
@@ -143,7 +145,8 @@ docker build --build-arg nvmrc="$(cat src/.nvmrc)" -t "${CONTAINER_TAG}" -f Dock
 ```
 
 **Environment Variables**: Variables from `env_variables` are written to `./.env` on the server and are available
-within `docker-compose.yml` using `${VARIABLE_NAME}` syntax.
+within `docker-compose.yml` using `${VARIABLE_NAME}` syntax. A value arrives exactly as given — `$`, `#`, quotes,
+spaces and line breaks included (a private key over several lines) — so pass it as it is, without quoting it yourself.
 
 **Example docker-compose.yml**:
 
@@ -191,10 +194,12 @@ volumes:
   - ./storage/mysql:/var/lib/mysql      # Database persists here
 ```
 
-The module automatically creates any folders referenced in `docker-compose.yml` that don't already exist on the host.
+For a service with `user:`, the module creates the host folders of its volumes that do not exist yet, owned by that
+user. A folder that exists is left alone, with its owner and modes.
 
 If you attach a Hetzner volume, it will be mounted at `/root/volume` on the server. You can reference this path in
-your `docker-compose.yml` volume mappings.
+your `docker-compose.yml` volume mappings. Docker starts only when the volume is mounted: after a reboot without it
+the server still answers SSH, but no container runs — and none writes into the empty folder underneath.
 
 ### SSH Key Requirements
 
@@ -244,7 +249,9 @@ A deploy does not run `docker compose pull`: an image from a registry is fetched
 is afterwards. To update one, change its tag.
 
 `sh tests/deploy.sh`, `sh tests/rolling.sh` and `sh tests/build-cache.sh` (also in CI, `.github/workflows/test.yml`) run the deploy, rollback, rolling start
-and build scripts against a local Docker engine.
+and build scripts against a local Docker engine. `tests/server/run.sh` runs the whole module on a real server at
+Hetzner (deploy, reboot, second deploy) and deletes everything it made afterwards; in CI it needs the secret
+`HCLOUD_TOKEN_TEST`: the token of a Hetzner project that holds nothing else.
 
 ### Guards
 
@@ -255,6 +262,48 @@ and build scripts against a local Docker engine.
   minute instead of after the whole `start_timeout`.
 - **Unhealthy containers are restarted.** Docker restarts a container that crashed, not one that runs and fails its
   health check. A timer on the server checks every minute and restarts those. It only helps services that have a `healthcheck`.
+
+### Alerts
+
+A server that runs on its own should say when something went wrong. With `alert_webhook` it posts one line to a
+chat channel:
+
+- a deploy did not come up and was rolled back (or the rollback failed)
+- a container failed its health check and was restarted
+- a scheduled job failed
+- a disk is more than 90% full
+- a security update is waiting for a reboot
+- the proxy's nightly update did not stay up
+
+```hcl
+alert_webhook = var.slack_webhook_url
+```
+
+The request is a POST with `{"text": "<server name>: what happened"}`. Slack, Mattermost and Google Chat take that
+as it is; Discord does with `/slack` at the end of its webhook URL. The same message is sent once a day at most.
+The URL is ephemeral like the other secrets: on the server (`/root/alert-webhook`, root only), never in the state.
+
+### Scheduled jobs
+
+Commands that run at set times, each in a new container of one of your compose services — with the service's image,
+environment, volumes and network, beside the one that runs:
+
+```hcl
+schedules = {
+  import  = { service = "web", command = "php craft instagram/import", schedule = "hourly" }
+  cleanup = { service = "web", command = "php craft gc && php craft clear-caches/all", schedule = "*-*-* 03:30" }
+}
+```
+
+`schedule` is a [systemd calendar time](https://www.freedesktop.org/software/systemd/man/systemd.time.html#Calendar%20Events)
+in the server's time zone (UTC): `hourly`, `daily`, `*:0/15` (every 15 minutes), `Mon *-*-* 06:00`. A time systemd
+does not understand stops the deploy before it changed anything. The command runs through the image's `sh`.
+
+- Output: `journalctl -u schedule-import`. What is planned next: `systemctl list-timers 'schedule-*'`.
+- By hand: `ssh root@server systemctl start schedule-import`.
+- A job never runs twice at once, and none starts while a deploy runs.
+- A failed job is reported to `alert_webhook`.
+- A job taken out of `schedules` is removed from the server with the next deploy.
 
 ### Security
 
@@ -386,6 +435,8 @@ server on purpose: `terraform apply -replace='module.<name>.hcloud_server.defaul
 | post_deploy_script       | Shell commands run on the server after the start               | string                                              | ""      |    no    |
 | trusted_proxies          | CIDR ranges of a CDN / load balancer in front of the server       | list(string)                                    | []      |    no    |
 | domains                  | Domain => service and port for the built-in HTTPS proxy        | map(object({service string, port number}))          | {}      |    no    |
+| alert_webhook            | Webhook URL told when something went wrong on the server       | string                                              | ""      |    no    |
+| schedules                | Name => service, command and schedule (systemd calendar time)  | map(object({service string, command string, schedule string})) | {} |    no    |
 
 ## Outputs
 
@@ -410,10 +461,17 @@ server on purpose: `terraform apply -replace='module.<name>.hcloud_server.defaul
 
 - **The server installs Docker engine updates itself** (the containers keep running), and password logins over
   SSH are switched off.
-- **Terraform >= 1.10** and two more providers (`hashicorp/external`, `hashicorp/local`); `ssh-keyscan` where
+- **Terraform >= 1.10** and one more provider (`hashicorp/external`); `ssh-keyscan` where
   Terraform runs. With a committed `.terraform.lock.hcl`, run `terraform providers lock` once.
 - **`env_variables` and `ssh_private_key` are ephemeral.** They can no longer be used anywhere that ends in the
   state. Passing them in works as before.
+- **Values in `env_variables` arrive exactly as given.** Before, `$NAME` inside a value was replaced, ` #` cut it
+  off and a line break ended it. If you quoted or escaped a value to get around that (`"..."`, `$$`), take the
+  quoting out again. Names may only consist of letters, digits and underscores.
+- **Existing volume folders are no longer re-owned.** The module used to `chown -R` and `chmod -R 775` them on
+  every deploy; now it only creates the ones that are missing. If you change a service's `user:`, change the
+  folder's owner yourself.
+- **With a volume, Docker waits for its mount** at boot.
 - **A deploy waits until the containers have settled** and rolls back otherwise. Two things that were silently
   accepted before now fail a deploy: a running container that is unhealthy (a worker built from a web image inherits
   that image's health check — add `healthcheck: { disable: true }`), and a container in a failing restart loop.

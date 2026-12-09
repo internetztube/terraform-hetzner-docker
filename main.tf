@@ -13,9 +13,5 @@ terraform {
       source  = "hashicorp/external"
       version = ">= 2.3"
     }
-    local = {
-      source  = "hashicorp/local"
-      version = ">= 2.4"
-    }
   }
 }

@@ -36,6 +36,16 @@ export COMPOSE_PROGRESS=plain COMPOSE_ANSI=never
 touch "${DEPLOY_ROOT}/deploy-running"
 trap 'rm -f "${DEPLOY_ROOT}/deploy-running"' EXIT
 
+# tells var.alert_webhook (the pipeline that ran the deploy sees the failure anyway; whoever is on call may not)
+alert() { [ ! -f "${DEPLOY_ROOT}/alert.sh" ] || sh "${DEPLOY_ROOT}/alert.sh" "$1" || true; }
+
+# The project's containers without those of scheduled jobs ("compose run"): a job that ends while the deploy
+# waits would be a container that vanished, and one built from a web image never passes its health check.
+service_containers() {
+  jobs="$(docker ps -aq --no-trunc --filter label=com.docker.compose.oneoff=True)"
+  docker compose ps -aq | grep -vxF "${jobs:-none}" || true
+}
+
 # ---------------------------------------------------------------------------------------------- releases
 
 # Removes a release: its image tags, its configuration, its line in the list.
@@ -88,6 +98,7 @@ make_room() {
   if [ "$(free_kb)" -lt "${need_kb}" ]; then
     echo "Not enough disk space for this deploy. Nothing was changed. What takes the space:"
     docker system df || true
+    alert "a deploy stopped before it changed anything: not enough disk space"
     exit 1
   fi
 }
@@ -101,7 +112,9 @@ load_images() {
   echo "${RELEASE}" >> "${RELEASES_FILE}"
 }
 
-# Host folders of services that run as their own user (compose "user:") belong to that user.
+# Host folders of services that run as their own user (compose "user:") are created for that user. Only a folder
+# that is new: one that exists keeps its owner and modes (a recursive chown and chmod 775 on every deploy walked
+# a database's whole data folder and opened files the service had made private). Named volumes are Docker's.
 create_volume_folders() {
   yq -r "
     .services
@@ -112,9 +125,11 @@ create_volume_folders() {
     | (\$svc.volumes[]? | split(\":\")[0]) + \" \" + \$ug
   " docker-compose.yml \
   | while read -r host ug; do
-    mkdir -p "$host"
-    chown -R "$ug" "$host"
-    chmod -R 775 "$host"
+    case "${host}" in /* | ./* | ../*) ;; *) continue ;; esac
+    [ ! -e "${host}" ] || continue
+    mkdir -p "${host}"
+    chown "${ug}" "${host}"
+    chmod 775 "${host}"
   done
 }
 
@@ -145,16 +160,45 @@ roll_back() {
   forget_release "${RELEASE}"
   if [ -n "${previous}" ]; then
     echo "Rolling back to ${previous}"
-    DEPLOY_ROOT="${DEPLOY_ROOT}" sh "${DEPLOY_ROOT}/docker-rollback.sh" "${previous}" || echo "Rollback failed!"
+    if DEPLOY_ROOT="${DEPLOY_ROOT}" sh "${DEPLOY_ROOT}/docker-rollback.sh" "${previous}"; then
+      alert "the deploy ${RELEASE} did not come up, release ${previous} is running again"
+    else
+      echo "Rollback failed!"
+      alert "the deploy ${RELEASE} did not come up, and the rollback to ${previous} failed"
+    fi
+  else
+    alert "the first deploy (${RELEASE}) did not come up"
   fi
 }
 
 # ------------------------------------------------------------------------------------------------- start
 
-# Replaces every value of ${DEPLOY_ROOT}/.env (six characters or longer) in its input with ***.
+# Replaces every value of ${DEPLOY_ROOT}/.env (six characters or longer) in its input with ***. The module writes
+# the values in double quotes with \\ \" \$ \n \r escaped; a value over several lines is masked line by line.
 mask_secrets() {
-  awk '
-    NR == FNR { i = index($0, "="); v = substr($0, i + 1); if (i > 0 && length(v) >= 6) values[v] = 1; next }
+  awk -v env="${DEPLOY_ROOT}/.env" '
+    function remember(v) { if (length(v) >= 6) values[v] = 1 }
+    BEGIN {
+      while ((getline line < env) > 0) {
+        i = index(line, "=")
+        if (i == 0) continue
+        v = substr(line, i + 1)
+        if (v ~ /^".*"$/) {
+          quoted = substr(v, 2, length(v) - 2)
+          v = ""
+          for (j = 1; j <= length(quoted); j++) {
+            c = substr(quoted, j, 1)
+            if (c == "\\") {
+              j++
+              c = substr(quoted, j, 1)
+              if (c == "n" || c == "r") { remember(v); v = ""; continue }
+            }
+            v = v c
+          }
+        }
+        remember(v)
+      }
+    }
     {
       for (v in values) {
         out = ""
@@ -163,7 +207,7 @@ mask_secrets() {
       }
       print
     }
-  ' "$( [ -f "${DEPLOY_ROOT}/.env" ] && echo "${DEPLOY_ROOT}/.env" || echo /dev/null )" -
+  '
 }
 
 # Came up means: for ten seconds in a row every container is running (or ended with 0), none is unhealthy,
@@ -223,9 +267,11 @@ roll_service() { # service
   old="$(docker compose ps -q "$1" 2>/dev/null || true)"
   [ "$(echo "${old}" | grep -c .)" = "1" ] || return 0
   config="$(docker compose config --format json)"
-  image="$(echo "${config}" | jq -r --arg s "$1" '.services[$s].image // empty')"
+  # (printf, not echo: the server's sh turns the backslashes of the JSON — a quote or a backslash in a secret —
+  # into something jq cannot read, and the service was then replaced in place, with a gap)
+  image="$(printf '%s\n' "${config}" | jq -r --arg s "$1" '.services[$s].image // empty')"
   [ -n "${image}" ] || return 0
-  for dependency in $(echo "${config}" | jq -r --arg s "$1" '.services[$s].depends_on // {} | keys[]'); do
+  for dependency in $(printf '%s\n' "${config}" | jq -r --arg s "$1" '.services[$s].depends_on // {} | keys[]'); do
     [ -n "$(docker compose ps -q "${dependency}" 2>/dev/null || true)" ] || return 0
   done
   want="$(docker image inspect -f '{{.Id}}' "${image}" 2>/dev/null || true)"
@@ -260,7 +306,7 @@ start_release() {
   # keeps running. No "pull": it moved floating tags (mysql:9) to whatever was newest that day; "up" fetches
   # an image that is missing, and nothing else.
   docker compose up -d --remove-orphans || return 1
-  containers_settled $(docker compose ps -aq) || return 1
+  containers_settled $(service_containers) || return 1
 
   # the proxy reads its Caddyfile once: tell it about changed domains (a reload keeps connections open)
   if [ -n "$(docker compose ps -q edge-proxy 2>/dev/null || true)" ]; then
