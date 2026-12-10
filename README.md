@@ -283,6 +283,13 @@ The request is a POST with `{"text": "<server name>: what happened"}`. Slack, Ma
 as it is; Discord does with `/slack` at the end of its webhook URL. The same message is sent once a day at most.
 The URL is ephemeral like the other secrets: on the server (`/root/alert-webhook`, root only), never in the state.
 
+A Sentry DSN works in place of the webhook URL: the message arrives there as an error event with the server's name,
+and Sentry's own alert rules do the telling. These events count against the project's error quota like any other.
+
+```hcl
+alert_webhook = var.sentry_dsn
+```
+
 ### Scheduled jobs
 
 Commands that run at set times, each in a new container of one of your compose services — with the service's image,
