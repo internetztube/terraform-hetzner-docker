@@ -36,7 +36,19 @@ remote() { ssh -i "${KEY}" -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o 
 answers() { [ "$(curl -s -m 5 -H 'Host: test.example' "http://${IP}/" || true)" = "$1" ]; }
 
 echo "== first deploy"
-if ! terraform apply -auto-approve -input=false; then
+# Hetzner sometimes has no room for the server type in one location ("error during placement"): try the next one
+applied=""
+for location in nbg1 fsn1 hel1; do
+  export TF_VAR_location="${location}"
+  if terraform apply -auto-approve -input=false 2>&1 | tee "${KEY}.apply1.log"; then
+    applied=1
+    break
+  fi
+  grep -q "resource_unavailable" "${KEY}.apply1.log" || break
+  echo "== no capacity in ${location}"
+  terraform destroy -auto-approve -input=false
+done
+if [ -z "${applied}" ]; then
   # what the module pinned, and what the server answers with now
   IP="$(terraform state show module.server.hcloud_server.default | awk '$1 == "ipv4_address" { gsub(/"/, "", $3); print $3 }')"
   echo "== pinned host key"; terraform state show module.server.terraform_data.ssh_host_key | grep -E "input|output" || true
