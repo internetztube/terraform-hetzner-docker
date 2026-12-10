@@ -108,7 +108,7 @@ variable "post_deploy_script" {
 }
 
 variable "alert_webhook" {
-  description = "Webhook URL that is told when something went wrong on the server: a deploy that was rolled back, a container restarted for failing its health check, a failed scheduled job, a disk over 90%, a waiting reboot. Gets a POST with {\"text\": \"…\"} (Slack, Mattermost, Google Chat; Discord with /slack at the end of the URL). Empty = nobody is told"
+  description = "Webhook URL that is told when something went wrong on the server: a deploy that was rolled back, a container restarted for failing its health check, a failed scheduled job, a disk over 90%, a waiting reboot. Gets a POST with {\"text\": \"…\"} (Slack, Mattermost, Google Chat; Discord with /slack at the end of the URL). A Sentry DSN gets an error event instead. Empty = nobody is told"
   type        = string
   default     = ""
   sensitive   = true

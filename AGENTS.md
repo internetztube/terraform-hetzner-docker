@@ -34,7 +34,7 @@ machine that runs it, uploads them by SSH and starts them. It is a one-stop shop
 | `scripts/docker-build.sh` | runs locally: builds every folder in `containers_folder`, saves `<name>.tar` |
 | `scripts/docker-load.sh` | runs on the server: load, release tag, rolling start, settle check, post-deploy, rollback |
 | `scripts/docker-rollback.sh` | runs on the server: back to an earlier release (images + configuration) |
-| `scripts/alert.sh` | runs on the server: one line to `alert_webhook`; called by the deploy, the watchdog, the proxy update and failed jobs |
+| `scripts/alert.sh` | runs on the server: one line to `alert_webhook` (a Sentry DSN gets an event); called by the deploy, the watchdog, the proxy update and failed jobs |
 | `scripts/docker-schedule.sh` | runs on the server: turns `schedules` into systemd timers, and runs one job (`compose run --rm`) |
 | `tests/*.sh` | the three scripts against a real Docker engine; CI runs them (`.github/workflows/test.yml`) |
 

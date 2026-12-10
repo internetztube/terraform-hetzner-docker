@@ -26,6 +26,12 @@ sh "$T/alert.sh" 'the disk is "full"'; check "the same message is not repeated" 
 sh "$T/alert.sh" "something else"; check "another one goes out" "$(posted)" 2
 CURL_EXIT=22 sh "$T/alert.sh" "not delivered" 2> /dev/null; check "a failed delivery fails" "$?" 22
 sh "$T/alert.sh" "not delivered"; check "and is tried again" "$(posted)" 4
+echo "https://abc123@o1.ingest.example/42" > "$T/alert-webhook"
+sh "$T/alert.sh" "to sentry"
+check "a Sentry DSN gets an envelope" "$(tail -n 1 "$T/curl-urls")" "https://o1.ingest.example/api/42/envelope/"
+check "its item header" "$(tail -n 2 "$T/posted" | head -n 1)" '{"type":"event"}'
+check "and the message as an event" "$(tail -n 1 "$T/posted" | jq -r '.message + " on " + .server_name')" "to sentry on $(hostname)"
+echo "https://hooks.example/abc" > "$T/alert-webhook"
 
 # -------------------------------------------------------------------------------------------- schedules
 sync() { sh "$MOD/scripts/docker-schedule.sh"; }
